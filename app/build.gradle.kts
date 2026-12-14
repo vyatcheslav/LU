@@ -10,8 +10,21 @@ android {
         applicationId = "app.lu.tea"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
+    }
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file("lu-debug.keystore")
+            storePassword = "android"
+            keyAlias = "lu-debug"
+            keyPassword = "android"
+        }
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
     }
     buildFeatures { compose = true }
     compileOptions {
