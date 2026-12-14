@@ -1,6 +1,11 @@
 package app.lu.tea
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
+import android.util.Base64
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,33 +25,75 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
-private val Bg = Color(0xFF0D1D16)
-private val Surface = Color(0xFF142F25)
-private val Surface2 = Color(0xFF1B3A2D)
-private val Green = Color(0xFF789C85)
-private val MainText = Color(0xFFE5EBE5)
-private val Muted = Color(0xFF91A198)
+private val DarkBg = Color(0xFF0D1D16)
+private val DarkSurface = Color(0xFF142F25)
+private val DarkSurface2 = Color(0xFF1B3A2D)
+private val DarkGreen = Color(0xFF789C85)
+private val DarkText = Color(0xFFE5EBE5)
+private val DarkMuted = Color(0xFF91A198)
+
+private val LightBg = Color(0xFFF0F4F0)
+private val LightSurface = Color(0xFFFFFFFF)
+private val LightSurface2 = Color(0xFFE2EBE3)
+private val LightGreen = Color(0xFF47745B)
+private val LightText = Color(0xFF1B2B21)
+private val LightMuted = Color(0xFF6D7E72)
 
 data class Tea(
-    val id: Long = System.currentTimeMillis(), val name: String, val type: String, val score: Int,
-    val shop: String = "", val price: String = "", val weight: String = "", val note: String = "",
-    val descriptors: List<String> = emptyList(), val method: String = "Пролив", val vessel: String = "Гайвань",
-    val temp: Int = 90, val brewNote: String = "", val photos: List<String> = emptyList(),
+    val id: Long = System.currentTimeMillis(),
+    val name: String,
+    val type: String,
+    val score: Int,
+    val shop: String = "",
+    val price: String = "",
+    val weight: String = "",
+    val note: String = "",
+    val descriptors: List<String> = emptyList(),
+    val method: String = "Пролив",
+    val vessel: String = "Гайвань",
+    val temp: Int = 90,
+    val brewNote: String = "",
+    val photos: List<String> = emptyList(),
     val created: Long = System.currentTimeMillis()
+)
+
+data class TeaShop(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val logo: String = "",
+    val website: String = "",
+    val address: String = "",
+    val note: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -58,153 +105,446 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun moneyValue(value: String): Double? = value.trim().replace(",", ".").toDoubleOrNull()
+
+private fun copyUriToPrivateFiles(context: Context, uri: Uri, folder: String): String? = runCatching {
+    val dir = File(context.filesDir, folder).apply { mkdirs() }
+    val mime = context.contentResolver.getType(uri).orEmpty()
+    val extension = when {
+        mime.contains("png") -> ".png"
+        mime.contains("webp") -> ".webp"
+        mime.contains("gif") -> ".gif"
+        else -> ".jpg"
+    }
+    val file = File(dir, UUID.randomUUID().toString() + extension)
+    context.contentResolver.openInputStream(uri)?.use { input -> FileOutputStream(file).use { output -> input.copyTo(output) } }
+        ?: error("Не удалось открыть выбранный файл")
+    Uri.fromFile(file).toString()
+}.getOrNull()
+
+private fun mediaToBackup(context: Context, location: String): JSONObject {
+    val uri = Uri.parse(location)
+    val bytes = if (uri.scheme == "file") {
+        File(uri.path.orEmpty()).readBytes()
+    } else {
+        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+    }
+    return JSONObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+        .put("name", File(uri.path.orEmpty()).name)
+}
+
+private fun restoreMedia(context: Context, value: Any?, folder: String): String {
+    if (value is String) return value
+    if (value !is JSONObject) return ""
+    val encoded = value.optString("data")
+    if (encoded.isBlank()) return ""
+    val bytes = Base64.decode(encoded, Base64.DEFAULT)
+    val dir = File(context.filesDir, folder).apply { mkdirs() }
+    val original = value.optString("name", "image.jpg").substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_")
+    val file = File(dir, UUID.randomUUID().toString() + "_" + original.substringAfterLast('.', "jpg").let { "." + it })
+    FileOutputStream(file).use { it.write(bytes) }
+    return Uri.fromFile(file).toString()
+}
+
+private fun teaToJson(tea: Tea, context: Context? = null): JSONObject {
+    val photos = JSONArray()
+    tea.photos.forEach { photos.put(if (context == null) it else mediaToBackup(context, it)) }
+    return JSONObject()
+        .put("id", tea.id).put("name", tea.name).put("type", tea.type).put("score", tea.score)
+        .put("shop", tea.shop).put("price", tea.price).put("weight", tea.weight).put("note", tea.note)
+        .put("method", tea.method).put("vessel", tea.vessel).put("temp", tea.temp)
+        .put("brew", tea.brewNote).put("tags", JSONArray(tea.descriptors))
+        .put("photos", photos).put("created", tea.created)
+}
+
+private fun jsonToTea(item: JSONObject, context: Context? = null): Tea {
+    val photoArray = item.optJSONArray("photos") ?: JSONArray()
+    val photos = (0 until photoArray.length()).mapNotNull { index ->
+        val v = photoArray.opt(index)
+        val location = if (context == null) {
+            if (v is JSONObject) "" else v?.toString().orEmpty()
+        } else restoreMedia(context, v, "tea-images")
+        location.takeIf { it.isNotBlank() }
+    }
+    val descriptorArray = item.optJSONArray("tags") ?: item.optJSONArray("descriptors") ?: JSONArray()
+    val descriptors = (0 until descriptorArray.length()).map { descriptorArray.optString(it) }
+    return Tea(
+        id = item.optLong("id", System.currentTimeMillis()),
+        name = item.optString("name"), type = item.optString("type"), score = item.optInt("score", 80).coerceIn(0, 100),
+        shop = item.optString("shop"), price = item.optString("price"), weight = item.optString("weight"),
+        note = item.optString("note"), descriptors = descriptors,
+        method = item.optString("method", "Пролив"), vessel = item.optString("vessel", "Гайвань"),
+        temp = item.optInt("temp", 90).coerceIn(40, 100), brewNote = item.optString("brew"),
+        photos = photos, created = item.optLong("created", System.currentTimeMillis())
+    )
+}
+
+private fun shopToJson(shop: TeaShop, context: Context? = null): JSONObject {
+    val logoValue: Any = if (shop.logo.isBlank()) "" else if (context == null) shop.logo else mediaToBackup(context, shop.logo)
+    return JSONObject().put("id", shop.id).put("name", shop.name).put("logo", logoValue)
+        .put("website", shop.website).put("address", shop.address).put("note", shop.note)
+}
+
+private fun jsonToShop(item: JSONObject, context: Context? = null): TeaShop {
+    val logoValue = item.opt("logo")
+    val logo = if (context == null) {
+        if (logoValue is JSONObject) "" else logoValue?.toString().orEmpty()
+    } else restoreMedia(context, logoValue, "shop-logos")
+    return TeaShop(item.optString("id", UUID.randomUUID().toString()), item.optString("name"), logo,
+        item.optString("website"), item.optString("address"), item.optString("note"))
+}
+
+private fun writeTeas(teas: List<Tea>): String {
+    val array = JSONArray()
+    teas.forEach { array.put(teaToJson(it)) }
+    return array.toString()
+}
+
+private fun readTeas(raw: String): List<Tea> = runCatching {
+    val array = JSONArray(raw)
+    (0 until array.length()).map { jsonToTea(array.getJSONObject(it)) }
+}.getOrDefault(emptyList())
+
+private fun writeShops(shops: List<TeaShop>): String {
+    val array = JSONArray()
+    shops.forEach { array.put(shopToJson(it)) }
+    return array.toString()
+}
+
+private fun readShops(raw: String): List<TeaShop> = runCatching {
+    val array = JSONArray(raw)
+    (0 until array.length()).map { jsonToShop(array.getJSONObject(it)) }
+}.getOrDefault(emptyList())
+
+private val teaTypes = listOf("Зелёный", "Белый", "Жёлтый", "Улун", "Шу пуэр", "Шэн пуэр", "Красный", "Чёрный", "Травяной", "Другой")
+
+private fun scoreColor(score: Int, light: Boolean): Color = when (score) {
+    in 85..100 -> if (light) Color(0xFFB5D2B9) else Color(0xFF86A98F)
+    in 70..84 -> if (light) Color(0xFFD0DDB0) else Color(0xFF9BAE7F)
+    in 55..69 -> if (light) Color(0xFFE9DFAE) else Color(0xFFC0B98A)
+    in 40..54 -> if (light) Color(0xFFEBC4A5) else Color(0xFFC18F70)
+    in 20..39 -> if (light) Color(0xFFE7B6B0) else Color(0xFFB87972)
+    else -> if (light) Color(0xFFD9A6AA) else Color(0xFF9C6467)
+}
+
 @Composable
 private fun LuApp() {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("lu_catalog", 0) }
+    val prefs = remember { context.getSharedPreferences("lu_catalog", Context.MODE_PRIVATE) }
     var teas by remember { mutableStateOf(readTeas(prefs.getString("teas", "[]").orEmpty())) }
+    var shops by remember { mutableStateOf(readShops(prefs.getString("shops", "[]").orEmpty())) }
     var screen by remember { mutableStateOf("catalog") }
     var selected by remember { mutableStateOf<Tea?>(null) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("Все") }
-    val shops = teas.map { it.shop }.filter { it.isNotBlank() }.distinct().sorted()
-    fun save(items: List<Tea>) { teas = items; prefs.edit().putString("teas", writeTeas(items)).apply() }
+    var lightTheme by remember { mutableStateOf(prefs.getBoolean("light_theme", false)) }
+    var customMethods by remember { mutableStateOf(prefs.getString("custom_methods", "").orEmpty().split("|").filter { it.isNotBlank() }) }
+    var customVessels by remember { mutableStateOf(prefs.getString("custom_vessels", "").orEmpty().split("|").filter { it.isNotBlank() }) }
 
-    MaterialTheme(colorScheme = darkColorScheme(primary = Green, onPrimary = Bg, background = Bg, onBackground = MainText, surface = Surface, onSurface = MainText, secondary = Green, outline = Surface2)) {
-        Surface(Modifier.fillMaxSize(), color = Bg) {
-            when (screen) {
-                "form" -> TeaForm(selected, shops, onBack = { screen = if (selected == null) "catalog" else "detail" }, onSave = { value ->
-                    save(if (selected == null) teas + value else teas.map { if (it.id == value.id) value else it })
-                    selected = value; screen = "detail"
-                })
-                "detail" -> {
-                    val tea = selected
-                    if (tea == null) screen = "catalog" else TeaDetail(tea, { screen = "catalog" }, { screen = "form" }, {
-                        save(teas.filterNot { it.id == tea.id }); selected = null; screen = "catalog"
-                    })
+    fun persistTeas(value: List<Tea>) {
+        teas = value
+        prefs.edit().putString("teas", writeTeas(value)).apply()
+    }
+    fun persistShops(value: List<TeaShop>) {
+        shops = value
+        prefs.edit().putString("shops", writeShops(value)).apply()
+    }
+    fun persistMethods(value: List<String>) {
+        customMethods = value.distinct()
+        prefs.edit().putString("custom_methods", customMethods.joinToString("|")).apply()
+    }
+    fun persistVessels(value: List<String>) {
+        customVessels = value.distinct()
+        prefs.edit().putString("custom_vessels", customVessels.joinToString("|")).apply()
+    }
+
+    val backupExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val root = JSONObject()
+                    .put("app", "LU")
+                    .put("schemaVersion", 2)
+                    .put("createdAt", System.currentTimeMillis())
+                    .put("lightTheme", lightTheme)
+                    .put("customMethods", JSONArray(customMethods))
+                    .put("customVessels", JSONArray(customVessels))
+                val teaArray = JSONArray()
+                teas.forEach { teaArray.put(teaToJson(it, context)) }
+                val shopArray = JSONArray()
+                shops.forEach { shopArray.put(shopToJson(it, context)) }
+                root.put("teas", teaArray).put("shops", shopArray)
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(root.toString(2)) }
+                    ?: error("Не удалось записать файл")
+            }.onSuccess { Toast.makeText(context, "Резервная копия сохранена", Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(context, "Ошибка сохранения: " + it.message, Toast.LENGTH_LONG).show() }
+        }
+    }
+    val backupImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val content = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("Не удалось открыть файл")
+                val root = JSONObject(content)
+                require(root.optString("app") == "LU") { "Файл не является резервной копией LU" }
+                val teaArray = root.optJSONArray("teas") ?: JSONArray()
+                val shopArray = root.optJSONArray("shops") ?: JSONArray()
+                val restoredTeas = (0 until teaArray.length()).map { jsonToTea(teaArray.getJSONObject(it), context) }
+                val restoredShops = (0 until shopArray.length()).map { jsonToShop(shopArray.getJSONObject(it), context) }
+                persistTeas(restoredTeas)
+                persistShops(restoredShops)
+                lightTheme = root.optBoolean("lightTheme", false)
+                prefs.edit().putBoolean("light_theme", lightTheme).apply()
+                val methods = root.optJSONArray("customMethods") ?: JSONArray()
+                val vessels = root.optJSONArray("customVessels") ?: JSONArray()
+                persistMethods((0 until methods.length()).map { methods.optString(it) })
+                persistVessels((0 until vessels.length()).map { vessels.optString(it) })
+            }.onSuccess {
+                Toast.makeText(context, "Резервная копия восстановлена", Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(context, "Не удалось восстановить копию: " + it.message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val bg = if (lightTheme) LightBg else DarkBg
+    val surface = if (lightTheme) LightSurface else DarkSurface
+    val surface2 = if (lightTheme) LightSurface2 else DarkSurface2
+    val accent = if (lightTheme) LightGreen else DarkGreen
+    val mainText = if (lightTheme) LightText else DarkText
+    val muted = if (lightTheme) LightMuted else DarkMuted
+
+    MaterialTheme(colorScheme = if (lightTheme) lightColorScheme(
+        primary = accent, onPrimary = Color.White, background = bg, onBackground = mainText,
+        surface = surface, onSurface = mainText, secondary = accent, outline = surface2
+    ) else darkColorScheme(
+        primary = accent, onPrimary = bg, background = bg, onBackground = mainText,
+        surface = surface, onSurface = mainText, secondary = accent, outline = surface2
+    )) {
+        Scaffold(
+            containerColor = bg,
+            bottomBar = {
+                if (screen == "catalog" || screen == "settings" || screen == "shops") {
+                    LuBottomBar(
+                        active = screen,
+                        light = lightTheme,
+                        onCatalog = { screen = "catalog" },
+                        onAdd = { selected = null; screen = "form" },
+                        onSettings = { screen = "settings" }
+                    )
                 }
-                "settings" -> SettingsScreen(teas.size)
-                else -> Catalog(teas, query, { query = it }, filter, { filter = it }, { selected = null; screen = "form" }, { selected = it; screen = "detail" }, { screen = "settings" })
+            }
+        ) { inner ->
+            Box(Modifier.fillMaxSize().padding(inner)) {
+                when (screen) {
+                    "form" -> TeaFormScreen(
+                        initial = selected,
+                        shops = shops,
+                        methods = listOf("Пролив", "Термос") + customMethods,
+                        vessels = listOf("Гайвань", "Чайник", "Исинский чайник", "Термос", "Типот", "Другая") + customVessels,
+                        light = lightTheme,
+                        onBack = { screen = if (selected == null) "catalog" else "detail" },
+                        onShopSaved = { newShop, oldName ->
+                            val current = shops.filterNot { it.id == newShop.id } + newShop
+                            persistShops(current)
+                            if (oldName.isNotBlank() && oldName != newShop.name) {
+                                persistTeas(teas.map { if (it.shop == oldName) it.copy(shop = newShop.name) else it })
+                                selected = selected?.copy(shop = newShop.name)
+                            }
+                        },
+                        onAddMethod = { persistMethods(customMethods + it) },
+                        onAddVessel = { persistVessels(customVessels + it) },
+                        onSave = { value ->
+                            persistTeas(if (selected == null) teas + value else teas.map { if (it.id == value.id) value else it })
+                            selected = value
+                            screen = "detail"
+                        }
+                    )
+                    "detail" -> {
+                        val tea = selected
+                        if (tea == null) screen = "catalog"
+                        else TeaDetailScreen(
+                            tea = tea,
+                            shop = shops.firstOrNull { it.name == tea.shop },
+                            light = lightTheme,
+                            onBack = { screen = "catalog" },
+                            onEdit = { screen = "form" },
+                            onDelete = { persistTeas(teas.filterNot { it.id == tea.id }); selected = null; screen = "catalog" }
+                        )
+                    }
+                    "shops" -> ShopManagerScreen(
+                        shops = shops,
+                        light = lightTheme,
+                        onBack = { screen = "settings" },
+                        onSave = { value, oldName ->
+                            persistShops(shops.filterNot { it.id == value.id } + value)
+                            if (oldName.isNotBlank() && oldName != value.name) persistTeas(teas.map { if (it.shop == oldName) it.copy(shop = value.name) else it })
+                        },
+                        onDelete = { shop ->
+                            persistShops(shops.filterNot { it.id == shop.id })
+                            persistTeas(teas.map { if (it.shop == shop.name) it.copy(shop = "") else it })
+                        }
+                    )
+                    "settings" -> SettingsScreen(
+                        count = teas.size,
+                        shopsCount = shops.size,
+                        light = lightTheme,
+                        onTheme = {
+                            lightTheme = it
+                            prefs.edit().putBoolean("light_theme", it).apply()
+                        },
+                        onShops = { screen = "shops" },
+                        onExport = { backupExport.launch("LU-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.getDefault()).format(Date()) + ".json") },
+                        onImport = { backupImport.launch(arrayOf("application/json", "text/json")) }
+                    )
+                    else -> CatalogScreen(
+                        teas = teas, shops = shops, query = query, onQuery = { query = it },
+                        filter = filter, onFilter = { filter = it }, light = lightTheme,
+                        onAdd = { selected = null; screen = "form" },
+                        onOpen = { selected = it; screen = "detail" }
+                    )
+                }
             }
         }
     }
 }
 
-private fun writeTeas(teas: List<Tea>): String {
-    val arr = JSONArray()
-    teas.forEach { t ->
-        val o = JSONObject()
-        o.put("id", t.id); o.put("name", t.name); o.put("type", t.type); o.put("score", t.score)
-        o.put("shop", t.shop); o.put("price", t.price); o.put("weight", t.weight); o.put("note", t.note)
-        o.put("method", t.method); o.put("vessel", t.vessel); o.put("temp", t.temp); o.put("brew", t.brewNote); o.put("created", t.created)
-        o.put("tags", JSONArray(t.descriptors)); o.put("photos", JSONArray(t.photos)); arr.put(o)
+@Composable
+private fun LuBottomBar(active: String, light: Boolean, onCatalog: () -> Unit, onAdd: () -> Unit, onSettings: () -> Unit) {
+    val fg = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val accent = if (light) LightGreen else DarkGreen
+    Row(
+        Modifier.fillMaxWidth().background(if (light) LightSurface else DarkBg)
+            .navigationBarsPadding().height(68.dp).padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onCatalog)) {
+                Icon(Icons.Default.BookmarkBorder, null, tint = if (active == "catalog") accent else muted)
+                Text("Каталог", color = if (active == "catalog") accent else muted, fontSize = 10.sp)
+            }
+        }
+        FilledIconButton(
+            onClick = onAdd, modifier = Modifier.size(54.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = if (light) Color.White else DarkBg),
+            shape = RoundedCornerShape(18.dp)
+        ) { Icon(Icons.Default.Add, null, modifier = Modifier.size(27.dp)) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onSettings)) {
+                Icon(Icons.Default.Settings, null, tint = if (active == "settings" || active == "shops") accent else muted)
+                Text("Настройки", color = if (active == "settings" || active == "shops") accent else muted, fontSize = 10.sp)
+            }
+        }
     }
-    return arr.toString()
 }
-private fun readTeas(raw: String): List<Tea> = runCatching {
-    val arr = JSONArray(raw)
-    (0 until arr.length()).map { i ->
-        val o = arr.getJSONObject(i)
-        fun strings(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
-        Tea(o.optLong("id"), o.optString("name"), o.optString("type"), o.optInt("score", 80),
-            o.optString("shop"), o.optString("price"), o.optString("weight"), o.optString("note"),
-            strings("tags"), o.optString("method", "Пролив"), o.optString("vessel", "Гайвань"),
-            o.optInt("temp", 90), o.optString("brew"), strings("photos"), o.optLong("created"))
-    }
-}.getOrDefault(emptyList())
-
-private val teaTypes = listOf("Зелёный", "Белый", "Жёлтый", "Улун", "Шу пуэр", "Шэн пуэр", "Красный", "Чёрный", "Травяной", "Другой")
-private fun scoreColor(s: Int) = when (s) {
-    in 85..100 -> Color(0xFF86A98F); in 70..84 -> Color(0xFF9BAE7F); in 55..69 -> Color(0xFFC0B98A)
-    in 40..54 -> Color(0xFFC18F70); in 20..39 -> Color(0xFFB87972); else -> Color(0xFF9C6467)
-}
-@Composable private fun textFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Green, unfocusedBorderColor = Surface2, focusedTextColor = MainText,
-    unfocusedTextColor = MainText, cursorColor = Green, focusedLabelColor = Green, unfocusedLabelColor = Muted
-)
-@Composable private fun chips() = FilterChipDefaults.filterChipColors(selectedContainerColor = Surface2, selectedLabelColor = MainText, containerColor = Surface, labelColor = Muted)
 
 @Composable
-private fun Catalog(teas: List<Tea>, query: String, onQuery: (String) -> Unit, filter: String, onFilter: (String) -> Unit,
-                    onAdd: () -> Unit, onOpen: (Tea) -> Unit, onSettings: () -> Unit) {
+private fun CatalogScreen(
+    teas: List<Tea>, shops: List<TeaShop>, query: String, onQuery: (String) -> Unit,
+    filter: String, onFilter: (String) -> Unit, light: Boolean, onAdd: () -> Unit, onOpen: (Tea) -> Unit
+) {
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
     val shown = teas.filter { (filter == "Все" || it.type == filter) && it.name.contains(query, true) }.sortedByDescending { it.created }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("LU", fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
-                Text("ТВОЯ КОЛЛЕКЦИЯ ЧАЯ", fontSize = 10.sp, letterSpacing = 2.sp, color = Muted)
+                Text("LU", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = main)
+                Text("ТВОЯ КОЛЛЕКЦИЯ ЧАЯ", fontSize = 10.sp, letterSpacing = 2.sp, color = muted)
             }
-            Text(teas.size.toString() + " чаёв", color = Muted, fontSize = 13.sp)
+            Text(teas.size.toString() + " чаёв", color = muted, fontSize = 13.sp)
         }
-        OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            placeholder = { Text("Найти чай", color = Muted) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
-            singleLine = true, shape = RoundedCornerShape(15.dp), colors = textFieldColors())
+        OutlinedTextField(
+            value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            placeholder = { Text("Найти чай", color = muted) },
+            leadingIcon = { Icon(Icons.Default.Search, null, tint = muted) }, singleLine = true,
+            shape = RoundedCornerShape(15.dp), colors = textFieldColors(light)
+        )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            (listOf("Все") + teaTypes).forEach { t -> FilterChip(filter == t, { onFilter(t) }, label = { Text(t) }, colors = chips()) }
+            (listOf("Все") + teaTypes).forEach { type ->
+                FilterChip(filter == type, { onFilter(type) }, label = { Text(type) }, colors = chipColors(light))
+            }
         }
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(25.dp)) {
-                    Box(Modifier.size(72.dp).clip(CircleShape).background(Surface2), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.BookmarkBorder, null, tint = Green, modifier = Modifier.size(32.dp))
+                    Box(Modifier.size(72.dp).clip(CircleShape).background(if (light) LightSurface2 else DarkSurface2), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.BookmarkBorder, null, tint = if (light) LightGreen else DarkGreen, modifier = Modifier.size(32.dp))
                     }
                     Spacer(Modifier.height(17.dp))
-                    Text(if (teas.isEmpty()) "Здесь появится твой чай" else "Ничего не найдено", fontSize = 19.sp)
+                    Text(if (teas.isEmpty()) "Здесь появится твой чай" else "Ничего не найдено", fontSize = 19.sp, color = main)
                     Spacer(Modifier.height(6.dp))
-                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию LU" else "Измени запрос или фильтр", color = Muted, fontSize = 13.sp)
+                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию LU" else "Измени запрос или фильтр", color = muted, fontSize = 13.sp)
                     Spacer(Modifier.height(17.dp))
-                    Button(onAdd, colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Bg)) {
+                    Button(onAdd, colors = ButtonDefaults.buttonColors(containerColor = if (light) LightGreen else DarkGreen, contentColor = Color.White)) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Добавить чай")
                     }
                 }
             }
         } else {
-            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                Modifier.weight(1f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 shown.groupBy { it.type.ifBlank { "Без категории" } }.forEach { (type, group) ->
-                    item(key = "header-" + type) { Text(type.uppercase(), color = Muted, fontSize = 10.sp, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 12.dp)) }
-                    items(group, key = { it.id }) { tea -> TeaRow(tea) { onOpen(tea) } }
+                    item(key = "header-" + type) {
+                        Text(type.uppercase(), color = muted, fontSize = 10.sp, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 12.dp))
+                    }
+                    items(group, key = { it.id }) { tea -> TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) } }
                 }
             }
-        }
-        Row(Modifier.fillMaxWidth().background(Bg).navigationBarsPadding().padding(horizontal = 30.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.BookmarkBorder, null, tint = Green); Text("Каталог", fontSize = 10.sp, color = Green)
-            }
-            FilledIconButton(onAdd, Modifier.size(54.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Green, contentColor = Bg), shape = RoundedCornerShape(18.dp)) {
-                Icon(Icons.Default.Add, null, Modifier.size(27.dp))
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onSettings)) {
-                Icon(Icons.Default.Settings, null, tint = Muted); Text("Настройки", fontSize = 10.sp, color = Muted)
-            }
-        }
-    }
-}
-
-@Composable private fun TeaRow(t: Tea, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface).clickable(onClick = onClick).padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (t.photos.isNotEmpty()) AsyncImage(t.photos.first(), null, Modifier.size(58.dp).clip(RoundedCornerShape(11.dp)))
-        else Box(Modifier.size(58.dp).clip(RoundedCornerShape(11.dp)).background(Surface2), contentAlignment = Alignment.Center) { Text("茶", color = Green, fontSize = 23.sp) }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(t.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOf(t.shop, if (t.weight.isNotBlank()) t.weight + " г" else "").filter { it.isNotBlank() }.joinToString(" · ").ifBlank { t.type }, fontSize = 12.sp, color = Muted, maxLines = 1)
-            val p = t.price.toDoubleOrNull(); val w = t.weight.toDoubleOrNull()
-            if (p != null && w != null && w > 0) Text("₽" + "%.2f".format(p / w) + " / г", fontSize = 11.sp, color = Green)
-        }
-        Box(Modifier.width(46.dp).height(42.dp).clip(RoundedCornerShape(10.dp)).background(scoreColor(t.score)), contentAlignment = Alignment.Center) {
-            Text(t.score.toString(), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Bg)
         }
     }
 }
 
 @Composable
-private fun TeaForm(initial: Tea?, shops: List<String>, onBack: () -> Unit, onSave: (Tea) -> Unit) {
+private fun TeaRow(tea: Tea, shop: TeaShop?, light: Boolean, onClick: () -> Unit) {
+    val text = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val surface = if (light) LightSurface else DarkSurface
+    val surface2 = if (light) LightSurface2 else DarkSurface2
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(surface).clickable(onClick = onClick).padding(11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (tea.photos.isNotEmpty()) AsyncImage(tea.photos.first(), null, Modifier.size(58.dp).clip(RoundedCornerShape(11.dp)))
+        else Box(Modifier.size(58.dp).clip(RoundedCornerShape(11.dp)).background(surface2), contentAlignment = Alignment.Center) {
+            Text("茶", color = if (light) LightGreen else DarkGreen, fontSize = 23.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(tea.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (shop?.logo?.isNotBlank() == true) AsyncImage(shop.logo, null, Modifier.size(15.dp).clip(CircleShape))
+                Text(
+                    listOf(tea.shop, if (tea.weight.isNotBlank()) tea.weight + " г" else "").filter { it.isNotBlank() }.joinToString(" · ").ifBlank { tea.type },
+                    fontSize = 12.sp, color = muted, maxLines = 1, modifier = Modifier.padding(start = if (shop?.logo?.isNotBlank() == true) 4.dp else 0.dp)
+                )
+            }
+            val price = moneyValue(tea.price); val weight = moneyValue(tea.weight)
+            if (price != null && weight != null && weight > 0) Text("₽" + "%.2f".format(price / weight) + " / г", fontSize = 11.sp, color = if (light) LightGreen else DarkGreen)
+        }
+        Box(Modifier.width(46.dp).height(42.dp).clip(RoundedCornerShape(10.dp)).background(scoreColor(tea.score, light)), contentAlignment = Alignment.Center) {
+            Text(tea.score.toString(), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = if (light) LightText else DarkBg)
+        }
+    }
+}
+
+@Composable
+private fun TeaFormScreen(
+    initial: Tea?, shops: List<TeaShop>, methods: List<String>, vessels: List<String>, light: Boolean,
+    onBack: () -> Unit, onShopSaved: (TeaShop, String) -> Unit, onAddMethod: (String) -> Unit,
+    onAddVessel: (String) -> Unit, onSave: (Tea) -> Unit
+) {
     val context = LocalContext.current
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val surface2 = if (light) LightSurface2 else DarkSurface2
+    val accent = if (light) LightGreen else DarkGreen
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var type by remember { mutableStateOf(initial?.type ?: "Улун") }
-    var score by remember { mutableFloatStateOf((initial?.score ?: 80).toFloat()) }
-    var shop by remember { mutableStateOf(initial?.shop.orEmpty()) }
+    var score by remember { mutableIntStateOf(initial?.score ?: 80) }
+    var shopName by remember { mutableStateOf(initial?.shop.orEmpty()) }
     var price by remember { mutableStateOf(initial?.price.orEmpty()) }
     var weight by remember { mutableStateOf(initial?.weight.orEmpty()) }
     var note by remember { mutableStateOf(initial?.note.orEmpty()) }
@@ -215,10 +555,15 @@ private fun TeaForm(initial: Tea?, shops: List<String>, onBack: () -> Unit, onSa
     var brew by remember { mutableStateOf(initial?.brewNote.orEmpty()) }
     var customTag by remember { mutableStateOf("") }
     var photos by remember { mutableStateOf(initial?.photos ?: emptyList()) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val added = uris.take((10 - photos.size).coerceAtLeast(0))
-        added.forEach { runCatching { context.contentResolver.takePersistableUriPermission(it, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-        photos = (photos + added.map { it.toString() }).distinct().take(10)
+    var shopDialog by remember { mutableStateOf(false) }
+    var editingShop by remember { mutableStateOf<TeaShop?>(null) }
+    var customMethodDialog by remember { mutableStateOf(false) }
+    var customVesselDialog by remember { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val accepted = uris.take((10 - photos.size).coerceAtLeast(0))
+        val copied = accepted.mapNotNull { copyUriToPrivateFiles(context, it, "tea-images") }
+        photos = (photos + copied).distinct().take(10)
     }
     val groups = linkedMapOf(
         "Фруктовые" to listOf("Яблоко", "Груша", "Персик", "Абрикос", "Слива", "Вишня", "Цитрус", "Ягоды", "Сухофрукты"),
@@ -231,125 +576,234 @@ private fun TeaForm(initial: Tea?, shops: List<String>, onBack: () -> Unit, onSa
         "Жареные" to listOf("Тост", "Дым", "Попкорн", "Жжёный сахар"),
         "Ощущения" to listOf("Сладость", "Горчинка", "Кислинка", "Умами", "Терпкость", "Маслянистый", "Долгое послевкусие")
     )
+
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = MainText) }
-            Text(if (initial == null) "Добавить чай" else "Редактировать чай", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = main) }
+            Text(if (initial == null) "Добавить чай" else "Редактировать чай", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = main)
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Field("Название *", name, { name = it }, "Например, Да Хун Пао")
-            Text("ОЦЕНКА · " + score.toInt(), color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-            Slider(score, { score = it }, valueRange = 0f..100f, steps = 99, colors = SliderDefaults.colors(thumbColor = Green, activeTrackColor = Green, inactiveTrackColor = Surface2))
-            Text("ТИП ЧАЯ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            Field("Название *", name, { name = it }, "Например, Да Хун Пао", light)
+            StepSlider("Оценка", score, 0, 100, light, "баллов") { score = it }
+            Text("ТИП ЧАЯ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
             teaTypes.chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    row.forEach { option -> FilterChip(type == option, { type = option }, label = { Text(option, fontSize = 11.sp) }, colors = chips()) }
+                    row.forEach { option -> FilterChip(type == option, { type = option }, label = { Text(option, fontSize = 11.sp) }, colors = chipColors(light)) }
                 }
             }
-            Text("ЗАМЕТКИ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().height(108.dp), placeholder = { Text("Аромат, вкус, впечатления...", color = Muted) }, colors = textFieldColors(), shape = RoundedCornerShape(14.dp))
-            Text("ДЕСКРИПТОРЫ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            Text("ЗАМЕТКИ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().height(108.dp),
+                placeholder = { Text("Аромат, вкус, впечатления...", color = muted) },
+                colors = textFieldColors(light), shape = RoundedCornerShape(14.dp))
+            Text("ДЕСКРИПТОРЫ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
             groups.forEach { (group, values) ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(group, color = Muted, fontSize = 12.sp)
+                    Text(group, color = muted, fontSize = 12.sp)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        values.forEach { tag -> FilterChip(tags.contains(tag), { tags = if (tags.contains(tag)) tags - tag else tags + tag }, label = { Text(tag, fontSize = 11.sp) }, colors = chips()) }
+                        values.forEach { tag ->
+                            FilterChip(tags.contains(tag), { tags = if (tags.contains(tag)) tags - tag else tags + tag },
+                                label = { Text(tag, fontSize = 11.sp) }, colors = chipColors(light))
+                        }
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(customTag, { customTag = it }, Modifier.weight(1f), label = { Text("Свой дескриптор") }, singleLine = true, colors = textFieldColors())
-                IconButton(onClick = { if (customTag.isNotBlank()) { tags = tags + customTag.trim(); customTag = "" } }) { Icon(Icons.Default.Add, null, tint = Green) }
+                OutlinedTextField(customTag, { customTag = it }, Modifier.weight(1f),
+                    label = { Text("Свой дескриптор") }, singleLine = true, colors = textFieldColors(light))
+                IconButton(onClick = { if (customTag.isNotBlank()) { tags = tags + customTag.trim(); customTag = "" } }) {
+                    Icon(Icons.Default.Add, null, tint = accent)
+                }
             }
-            Text("МАГАЗИН", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-            OutlinedTextField(shop, { shop = it }, Modifier.fillMaxWidth(), label = { Text("Название магазина") }, singleLine = true, colors = textFieldColors())
-            if (shops.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                shops.forEach { value -> FilterChip(shop == value, { shop = value }, label = { Text(value) }, colors = chips()) }
+            Text("МАГАЗИН", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.weight(1f)) {
+                    var expanded by remember { mutableStateOf(false) }
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                        OutlinedTextField(
+                            value = shopName, onValueChange = { shopName = it },
+                            modifier = Modifier.fillMaxWidth().menuAnchor(),
+                            label = { Text("Выбрать магазин") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+                            singleLine = true, colors = textFieldColors(light), shape = RoundedCornerShape(14.dp)
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            shops.forEach { shop ->
+                                DropdownMenuItem(
+                                    text = { Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (shop.logo.isNotBlank()) AsyncImage(shop.logo, null, Modifier.size(22.dp).clip(CircleShape))
+                                        Text(shop.name, modifier = Modifier.padding(start = 7.dp))
+                                    } },
+                                    onClick = { shopName = shop.name; expanded = false }
+                                )
+                            }
+                            if (shopName.isNotBlank()) DropdownMenuItem(text = { Text("Без магазина") }, onClick = { shopName = ""; expanded = false })
+                        }
+                    }
+                }
+                FilledIconButton(onClick = { editingShop = null; shopDialog = true }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = Color.White)) {
+                    Icon(Icons.Default.Add, "Добавить магазин")
+                }
+                val selectedShop = shops.firstOrNull { it.name == shopName }
+                if (selectedShop != null) IconButton(onClick = { editingShop = selectedShop; shopDialog = true }) { Icon(Icons.Default.Edit, "Редактировать магазин", tint = accent) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Цена, ₽", price, { price = it }, "0", Modifier.weight(1f), KeyboardType.Decimal)
-                Field("Вес, г", weight, { weight = it }, "0", Modifier.weight(1f), KeyboardType.Decimal)
+                Field("Цена, ₽", price, { price = it }, "0", light, Modifier.weight(1f), KeyboardType.Decimal)
+                Field("Вес, г", weight, { weight = it }, "0", light, Modifier.weight(1f), KeyboardType.Decimal)
             }
-            val p = price.toDoubleOrNull(); val w = weight.toDoubleOrNull()
-            if (p != null && w != null && w > 0) Text("Цена за грамм: ₽" + "%.2f".format(p / w), color = Green, fontSize = 13.sp)
-            Divider(color = Surface2)
-            Text("КАК ЗАВАРИВАЛ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("Пролив", "Термос").forEach { v -> FilterChip(method == v, { method = v }, label = { Text(v) }, colors = chips()) }
+            val p = moneyValue(price); val w = moneyValue(weight)
+            if (p != null && w != null && w > 0) Text("Цена за грамм: ₽" + "%.2f".format(p / w), color = accent, fontSize = 13.sp)
+            Divider(color = surface2)
+            Text("КАК ЗАВАРИВАЛ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            Text("СПОСОБ", color = muted, fontSize = 11.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                methods.forEach { option -> FilterChip(method == option, { method = option }, label = { Text(option) }, colors = chipColors(light)) }
+                OutlinedButton(onClick = { customMethodDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Icon(Icons.Default.Add, null); Text("Свой", fontSize = 11.sp) }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("Гайвань", "Чайник", "Исинский чайник", "Термос", "Типот", "Другая").forEach { v ->
-                    FilterChip(vessel == v, { vessel = v }, label = { Text(v, fontSize = 11.sp) }, colors = chips())
+            Text("ПОСУДА", color = muted, fontSize = 11.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                vessels.forEach { option -> FilterChip(vessel == option, { vessel = option }, label = { Text(option, fontSize = 11.sp) }, colors = chipColors(light)) }
+                OutlinedButton(onClick = { customVesselDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Icon(Icons.Default.Add, null); Text("Своя", fontSize = 11.sp) }
+            }
+            StepSlider("Температура воды", temp, 40, 100, light, "°C") { temp = it }
+            Field("Дополнительно", brew, { brew = it }, "Например, 5 г на 100 мл", light)
+            Divider(color = surface2)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("ФОТОГРАФИИ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+                    Text(photos.size.toString() + " из 10 · первое фото — обложка", color = muted, fontSize = 11.sp)
+                }
+                OutlinedButton(onClick = { photoPicker.launch(arrayOf("image/*")) }, enabled = photos.size < 10) {
+                    Icon(Icons.Default.Add, null); Text("Добавить")
                 }
             }
-            TemperaturePicker(temp, { temp = it })
-            Field("Дополнительно", brew, { brew = it }, "Например, 5 г на 100 мл")
-            Divider(color = Surface2)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("ФОТОГРАФИИ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp); Text(photos.size.toString() + " из 10", color = Muted, fontSize = 11.sp) }
-                OutlinedButton(onClick = { picker.launch(arrayOf("image/*")) }, enabled = photos.size < 10) { Icon(Icons.Default.Add, null); Text("Добавить") }
-            }
-            if (photos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                photos.forEachIndexed { index, uri ->
-                    Column(Modifier.width(78.dp)) {
-                        AsyncImage(uri, null, Modifier.size(78.dp).clip(RoundedCornerShape(10.dp)))
-                        Text(if (index == 0) "Обложка" else "Удалить", color = Muted, fontSize = 10.sp,
-                            modifier = Modifier.fillMaxWidth().clickable { photos = photos.filterIndexed { i, _ -> i != index } }, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            if (photos.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    photos.forEachIndexed { index, uri ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (light) LightSurface else DarkSurface).padding(7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(uri, null, Modifier.size(58.dp).clip(RoundedCornerShape(9.dp)))
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(if (index == 0) "Обложка" else "Фото " + (index + 1), color = main, fontSize = 12.sp)
+                                if (index > 0) TextButton(onClick = {
+                                    val mutable = photos.toMutableList()
+                                    val value = mutable.removeAt(index)
+                                    mutable.add(0, value)
+                                    photos = mutable
+                                }) { Text("Сделать обложкой", fontSize = 11.sp) }
+                            }
+                            IconButton(onClick = {
+                                if (index > 0) {
+                                    val mutable = photos.toMutableList()
+                                    val tempValue = mutable[index - 1]; mutable[index - 1] = mutable[index]; mutable[index] = tempValue
+                                    photos = mutable
+                                }
+                            }, enabled = index > 0) { Icon(Icons.Default.KeyboardArrowUp, null, tint = accent) }
+                            IconButton(onClick = {
+                                if (index < photos.lastIndex) {
+                                    val mutable = photos.toMutableList()
+                                    val tempValue = mutable[index + 1]; mutable[index + 1] = mutable[index]; mutable[index] = tempValue
+                                    photos = mutable
+                                }
+                            }, enabled = index < photos.lastIndex) { Icon(Icons.Default.KeyboardArrowDown, null, tint = accent) }
+                            IconButton(onClick = { photos = photos.filterIndexed { i, _ -> i != index } }) { Icon(Icons.Default.Close, null, tint = Color(0xFFB87972)) }
+                        }
                     }
                 }
             }
+            Text(
+                "Добавлено: " + SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(initial?.created ?: System.currentTimeMillis())),
+                color = muted, fontSize = 11.sp, modifier = Modifier.padding(vertical = 5.dp)
+            )
             Spacer(Modifier.height(8.dp))
         }
         Button(onClick = {
             if (name.isNotBlank()) onSave(Tea(
-                id = initial?.id ?: System.currentTimeMillis(), name = name.trim(), type = type, score = score.toInt(),
-                shop = shop.trim(), price = price, weight = weight, note = note, descriptors = tags.distinct(),
+                id = initial?.id ?: System.currentTimeMillis(), name = name.trim(), type = type, score = score,
+                shop = shopName.trim(), price = price, weight = weight, note = note, descriptors = tags.distinct(),
                 method = method, vessel = vessel, temp = temp, brewNote = brew, photos = photos,
                 created = initial?.created ?: System.currentTimeMillis()
             ))
         }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(18.dp).height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Bg), shape = RoundedCornerShape(15.dp)) {
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White), shape = RoundedCornerShape(15.dp)) {
             Text("Сохранить чай", fontWeight = FontWeight.SemiBold)
         }
     }
-}
 
-@Composable
-private fun TemperaturePicker(temp: Int, onChange: (Int) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-        Text("ТЕМПЕРАТУРА ВОДЫ", color = Muted, fontSize = 11.sp, letterSpacing = 1.sp)
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth().height(220.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(90.dp)) {
-                Text(temp.toString() + "°", fontSize = 34.sp, fontWeight = FontWeight.Light, color = MainText)
-                Text("ЦЕЛЬСИЯ", fontSize = 9.sp, letterSpacing = 1.5.sp, color = Muted)
+    if (shopDialog) {
+        ShopEditDialog(
+            initial = editingShop, light = light,
+            onDismiss = { shopDialog = false },
+            onSave = { value ->
+                onShopSaved(value, editingShop?.name.orEmpty())
+                shopName = value.name
+                shopDialog = false
             }
-            Box(Modifier.width(48.dp).height(190.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(
-                    Brush.verticalGradient(listOf(Color(0xFF6D9E91), Color(0xFF477E70), Color(0xFF9A927F)))
-                ))
-                Slider(temp.toFloat(), { onChange(it.toInt().coerceIn(40, 100)) }, valueRange = 40f..100f, steps = 59,
-                    modifier = Modifier.width(190.dp).height(42.dp).graphicsLayer { rotationZ = 270f },
-                    colors = SliderDefaults.colors(thumbColor = Color(0xFFE5EBE5), activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent,
-                        activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent))
-            }
-            Column(Modifier.padding(start = 14.dp).height(190.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text("100°", color = Muted, fontSize = 11.sp); Text("80°", color = Muted, fontSize = 11.sp)
-                Text("60°", color = Muted, fontSize = 11.sp); Text("40°", color = Muted, fontSize = 11.sp)
-            }
-        }
-        Text("Потяни маркер, чтобы установить температуру", color = Muted, fontSize = 11.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        )
+    }
+    if (customMethodDialog) CustomValueDialog("Новый способ заваривания", light, { customMethodDialog = false }) {
+        onAddMethod(it); method = it; customMethodDialog = false
+    }
+    if (customVesselDialog) CustomValueDialog("Новый вариант посуды", light, { customVesselDialog = false }) {
+        onAddVessel(it); vessel = it; customVesselDialog = false
     }
 }
 
 @Composable
-private fun TeaDetail(tea: Tea, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun StepSlider(title: String, value: Int, minimum: Int, maximum: Int, light: Boolean, unit: String, onChange: (Int) -> Unit) {
+    val view = LocalView.current
+    var lastHaptic by remember { mutableIntStateOf(value) }
+    val accent = if (light) LightGreen else DarkGreen
+    val muted = if (light) LightMuted else DarkMuted
+    val surface2 = if (light) LightSurface2 else DarkSurface2
+    fun update(next: Int, haptic: Boolean = true) {
+        val safe = next.coerceIn(minimum, maximum)
+        if (safe != value && haptic && safe != lastHaptic) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        lastHaptic = safe
+        onChange(safe)
+    }
+    LaunchedEffect(value) { lastHaptic = value }
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title.uppercase(), color = muted, fontSize = 11.sp, letterSpacing = 1.sp, modifier = Modifier.weight(1f))
+            Text(value.toString() + " " + unit, color = if (light) LightText else DarkText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { update(value - 1) }, enabled = value > minimum, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Remove, null, tint = if (value > minimum) accent else muted)
+            }
+            Slider(
+                value = value.toFloat(),
+                onValueChange = { update(it.toInt()) },
+                valueRange = minimum.toFloat()..maximum.toFloat(),
+                steps = maximum - minimum - 1,
+                modifier = Modifier.weight(1f),
+                colors = SliderDefaults.colors(
+                    thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = surface2,
+                    activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent
+                )
+            )
+            IconButton(onClick = { update(value + 1) }, enabled = value < maximum, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Add, null, tint = if (value < maximum) accent else muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val accent = if (light) LightGreen else DarkGreen
+    val surface = if (light) LightSurface else DarkSurface
+    var confirmDelete by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = MainText) }
+            IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = main) }
             Spacer(Modifier.weight(1f))
-            IconButton(onEdit) { Icon(Icons.Default.Edit, null, tint = Green) }
-            IconButton(onDelete) { Icon(Icons.Default.Delete, null, tint = Color(0xFFB87972)) }
+            IconButton(onEdit) { Icon(Icons.Default.Edit, null, tint = accent) }
+            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, null, tint = Color(0xFFB87972)) }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
             if (tea.photos.isNotEmpty()) {
@@ -359,51 +813,280 @@ private fun TeaDetail(tea: Tea, onBack: () -> Unit, onEdit: () -> Unit, onDelete
                 }
                 Spacer(Modifier.height(16.dp))
             }
-            Text(tea.type.uppercase(), color = Green, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text(tea.name, fontSize = 30.sp, fontWeight = FontWeight.Medium, lineHeight = 36.sp)
+            Text(tea.type.uppercase(), color = accent, fontSize = 11.sp, letterSpacing = 2.sp)
+            Text(tea.name, fontSize = 30.sp, fontWeight = FontWeight.Medium, lineHeight = 36.sp, color = main)
             Spacer(Modifier.height(22.dp))
-            Box(Modifier.size(116.dp).clip(CircleShape).background(scoreColor(tea.score)), contentAlignment = Alignment.Center) {
-                Text(tea.score.toString(), fontSize = 47.sp, fontWeight = FontWeight.Light, color = Bg)
+            Box(Modifier.size(116.dp).clip(CircleShape).background(scoreColor(tea.score, light)), contentAlignment = Alignment.Center) {
+                Text(tea.score.toString(), fontSize = 47.sp, fontWeight = FontWeight.Light, color = if (light) LightText else DarkBg)
             }
-            if (tea.note.isNotBlank()) { DetailSection("Заметки"); Text(tea.note, color = MainText, fontSize = 15.sp, lineHeight = 23.sp) }
+            if (tea.note.isNotBlank()) { DetailSection("Заметки", accent); Text(tea.note, color = main, fontSize = 15.sp, lineHeight = 23.sp) }
             if (tea.descriptors.isNotEmpty()) {
-                DetailSection("Дескрипторы")
+                DetailSection("Дескрипторы", accent)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tea.descriptors.forEach { AssistChip({}, label = { Text(it) }, colors = AssistChipDefaults.assistChipColors(containerColor = Surface2, labelColor = MainText)) }
+                    tea.descriptors.forEach { AssistChip({}, label = { Text(it) }, colors = AssistChipDefaults.assistChipColors(containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main)) }
                 }
             }
-            if (tea.shop.isNotBlank()) { DetailSection("Магазин"); Text(tea.shop, color = MainText) }
-            if (tea.price.isNotBlank() || tea.weight.isNotBlank()) {
-                DetailSection("Стоимость и вес")
-                Text("Цена: " + tea.price.ifBlank { "—" } + " ₽   Вес: " + tea.weight.ifBlank { "—" } + " г", color = MainText)
-                val p = tea.price.toDoubleOrNull(); val w = tea.weight.toDoubleOrNull()
-                if (p != null && w != null && w > 0) Text("₽" + "%.2f".format(p / w) + " / г", color = Green)
+            if (tea.shop.isNotBlank()) {
+                DetailSection("Магазин", accent)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (shop?.logo?.isNotBlank() == true) AsyncImage(shop.logo, null, Modifier.size(30.dp).clip(CircleShape))
+                    Column(Modifier.padding(start = 8.dp)) {
+                        Text(tea.shop, color = main)
+                        shop?.address?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 12.sp) }
+                        shop?.website?.takeIf { it.isNotBlank() }?.let { Text(it, color = accent, fontSize = 12.sp) }
+                    }
+                }
+                shop?.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 5.dp)) }
             }
-            DetailSection("Как заваривал")
-            Text(tea.method + " · " + tea.vessel + " · " + tea.temp + " °C", color = MainText)
-            if (tea.brewNote.isNotBlank()) Text(tea.brewNote, color = Muted, modifier = Modifier.padding(top = 5.dp))
+            if (tea.price.isNotBlank() || tea.weight.isNotBlank()) {
+                DetailSection("Стоимость и вес", accent)
+                Text("Цена: " + tea.price.ifBlank { "—" } + " ₽   Вес: " + tea.weight.ifBlank { "—" } + " г", color = main)
+                val p = moneyValue(tea.price); val w = moneyValue(tea.weight)
+                if (p != null && w != null && w > 0) Text("₽" + "%.2f".format(p / w) + " / г", color = accent)
+            }
+            DetailSection("Как заваривал", accent)
+            Text(tea.method + " · " + tea.vessel + " · " + tea.temp + " °C", color = main)
+            if (tea.brewNote.isNotBlank()) Text(tea.brewNote, color = muted, modifier = Modifier.padding(top = 5.dp))
+            DetailSection("Добавлено", accent)
+            Text(SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(tea.created)), color = muted, fontSize = 12.sp)
             Spacer(Modifier.height(30.dp))
         }
     }
-}
-@Composable private fun DetailSection(title: String) {
-    Text(title.uppercase(), color = Green, fontSize = 11.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 22.dp, bottom = 9.dp))
-}
-@Composable private fun SettingsScreen(count: Int) {
-    Column(Modifier.fillMaxSize().statusBarsPadding().padding(22.dp)) {
-        Text("Настройки", fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(25.dp)); Text("LU · Tea collection", color = Green, fontSize = 17.sp)
-        Text(count.toString() + " записей в каталоге", color = Muted, modifier = Modifier.padding(top = 5.dp))
-        Spacer(Modifier.height(24.dp)); Text("Все записи хранятся локально на устройстве.", color = Muted, fontSize = 14.sp)
-        Text("Резервное копирование будет добавлено в следующем обновлении.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить чай?", color = main) },
+            text = { Text("Запись «" + tea.name + "» будет удалена из каталога. Отменить это действие нельзя.", color = muted) },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Удалить", color = Color(0xFFB87972)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена", color = accent) } },
+            containerColor = surface
+        )
     }
 }
+
 @Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit, placeholder: String,
-                  modifier: Modifier = Modifier, keyboardType: KeyboardType = KeyboardType.Text) {
-    Column(modifier) {
-        Text(label, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp))
-        OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), placeholder = { Text(placeholder, color = Muted) },
-            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = keyboardType), colors = textFieldColors(), shape = RoundedCornerShape(14.dp))
+private fun DetailSection(title: String, accent: Color) {
+    Text(title.uppercase(), color = accent, fontSize = 11.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(top = 22.dp, bottom = 9.dp))
+}
+
+@Composable
+private fun SettingsScreen(
+    count: Int, shopsCount: Int, light: Boolean, onTheme: (Boolean) -> Unit,
+    onShops: () -> Unit, onExport: () -> Unit, onImport: () -> Unit
+) {
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val surface = if (light) LightSurface else DarkSurface
+    val accent = if (light) LightGreen else DarkGreen
+    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp)) {
+        Text("Настройки", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = main)
+        Spacer(Modifier.height(8.dp))
+        Text("LU · Tea collection", color = accent, fontSize = 16.sp)
+        Text(count.toString() + " записей · " + shopsCount + " магазинов", color = muted, modifier = Modifier.padding(top = 5.dp))
+        Spacer(Modifier.height(22.dp))
+        SettingsCard("ВНЕШНИЙ ВИД", surface, muted) {
+            Row(Modifier.fillMaxWidth().clickable { onTheme(!light) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Светлая тема", color = main, fontSize = 15.sp)
+                    Text(if (light) "Сейчас включена" else "Сейчас включена тёмная тема", color = muted, fontSize = 12.sp)
+                }
+                Switch(checked = light, onCheckedChange = onTheme)
+            }
+        }
+        SettingsCard("КОЛЛЕКЦИЯ", surface, muted) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onShops).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Store, null, tint = accent)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Магазины", color = main, fontSize = 15.sp)
+                    Text("Логотипы, адреса, сайты и заметки", color = muted, fontSize = 12.sp)
+                }
+                Text(shopsCount.toString(), color = muted)
+            }
+        }
+        SettingsCard("РЕЗЕРВНОЕ КОПИРОВАНИЕ", surface, muted) {
+            Row(Modifier.fillMaxWidth().clickable(onClick = onExport).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CloudUpload, null, tint = accent)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Сохранить резервную копию", color = main, fontSize = 14.sp)
+                    Text("Чаи, фотографии, магазины и настройки", color = muted, fontSize = 12.sp)
+                }
+            }
+            Divider(color = if (light) LightSurface2 else DarkSurface2)
+            Row(Modifier.fillMaxWidth().clickable(onClick = onImport).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.CloudDownload, null, tint = accent)
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Восстановить из копии", color = main, fontSize = 14.sp)
+                    Text("Текущая коллекция будет заменена", color = muted, fontSize = 12.sp)
+                }
+            }
+        }
+        SettingsCard("О ПРИЛОЖЕНИИ", surface, muted) {
+            Text("LU", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("Личный каталог чая · версия 1.1", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("Данные хранятся на устройстве. Резервную копию можно сохранить в файл и перенести на другое устройство.", color = muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 9.dp))
+        }
     }
 }
+
+@Composable
+private fun SettingsCard(title: String, surface: Color, muted: Color, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Text(title, color = muted, fontSize = 10.sp, letterSpacing = 1.3.sp, modifier = Modifier.padding(bottom = 7.dp, start = 2.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).background(surface).padding(horizontal = 14.dp, vertical = 8.dp), content = content)
+    }
+}
+
+@Composable
+private fun ShopManagerScreen(
+    shops: List<TeaShop>, light: Boolean, onBack: () -> Unit,
+    onSave: (TeaShop, String) -> Unit, onDelete: (TeaShop) -> Unit
+) {
+    var editing by remember { mutableStateOf<TeaShop?>(null) }
+    var showDialog by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<TeaShop?>(null) }
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val surface = if (light) LightSurface else DarkSurface
+    val accent = if (light) LightGreen else DarkGreen
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = main) }
+            Text("Магазины", fontSize = 21.sp, fontWeight = FontWeight.SemiBold, color = main, modifier = Modifier.weight(1f))
+            FilledIconButton(onClick = { editing = null; showDialog = true }, colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent)) {
+                Icon(Icons.Default.Add, null, tint = Color.White)
+            }
+        }
+        if (shops.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Store, null, tint = muted, modifier = Modifier.size(36.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Пока нет магазинов", color = main)
+                    Text("Добавляй их при создании чая или здесь", color = muted, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(shops, key = { it.id }) { shop ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(surface).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (shop.logo.isNotBlank()) AsyncImage(shop.logo, null, Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)))
+                        else Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(if (light) LightSurface2 else DarkSurface2), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Store, null, tint = accent)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(shop.name, color = main, fontWeight = FontWeight.Medium)
+                            Text(listOf(shop.address, shop.website).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { shop.note }, color = muted, fontSize = 11.sp, maxLines = 2)
+                        }
+                        IconButton(onClick = { editing = shop; showDialog = true }) { Icon(Icons.Default.Edit, null, tint = accent) }
+                        IconButton(onClick = { deleting = shop }) { Icon(Icons.Default.Delete, null, tint = Color(0xFFB87972)) }
+                    }
+                }
+            }
+        }
+    }
+    if (showDialog) ShopEditDialog(editing, light, { showDialog = false }) {
+        onSave(it, editing?.name.orEmpty()); showDialog = false
+    }
+    deleting?.let { shop ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Удалить магазин?", color = main) },
+            text = { Text("У чая, связанного с этим магазином, поле магазина будет очищено.", color = muted) },
+            confirmButton = { TextButton(onClick = { onDelete(shop); deleting = null }) { Text("Удалить", color = Color(0xFFB87972)) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Отмена", color = accent) } },
+            containerColor = surface
+        )
+    }
+}
+
+@Composable
+private fun ShopEditDialog(initial: TeaShop?, light: Boolean, onDismiss: () -> Unit, onSave: (TeaShop) -> Unit) {
+    val context = LocalContext.current
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val accent = if (light) LightGreen else DarkGreen
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var website by remember { mutableStateOf(initial?.website.orEmpty()) }
+    var address by remember { mutableStateOf(initial?.address.orEmpty()) }
+    var note by remember { mutableStateOf(initial?.note.orEmpty()) }
+    var logo by remember { mutableStateOf(initial?.logo.orEmpty()) }
+    val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) copyUriToPrivateFiles(context, uri, "shop-logos")?.let { logo = it }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Новый магазин" else "Магазин", color = main) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (logo.isNotBlank()) AsyncImage(logo, null, Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+                    else Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(if (light) LightSurface2 else DarkSurface2), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Image, null, tint = accent)
+                    }
+                    TextButton(onClick = { logoPicker.launch(arrayOf("image/*")) }) { Text("Выбрать логотип", color = accent) }
+                    if (logo.isNotBlank()) TextButton(onClick = { logo = "" }) { Text("Убрать", color = muted) }
+                }
+                OutlinedTextField(name, { name = it }, label = { Text("Название *") }, singleLine = true, colors = textFieldColors(light))
+                OutlinedTextField(website, { website = it }, label = { Text("Сайт или ссылка") }, singleLine = true, colors = textFieldColors(light))
+                OutlinedTextField(address, { address = it }, label = { Text("Адрес") }, singleLine = true, colors = textFieldColors(light))
+                OutlinedTextField(note, { note = it }, label = { Text("Заметка") }, colors = textFieldColors(light), minLines = 2)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isNotBlank()) onSave(TeaShop(initial?.id ?: UUID.randomUUID().toString(), name.trim(), logo, website.trim(), address.trim(), note.trim()))
+            }, enabled = name.isNotBlank()) { Text("Сохранить", color = accent) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена", color = muted) } }
+    )
+}
+
+@Composable
+private fun CustomValueDialog(title: String, light: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value, { value = it }, label = { Text("Название") }, singleLine = true, colors = textFieldColors(light)) },
+        confirmButton = { TextButton(onClick = { if (value.isNotBlank()) onSave(value.trim()) }, enabled = value.isNotBlank()) { Text("Добавить") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } }
+    )
+}
+
+@Composable
+private fun Field(
+    label: String, value: String, onChange: (String) -> Unit, placeholder: String, light: Boolean,
+    modifier: Modifier = Modifier, keyboardType: KeyboardType = KeyboardType.Text
+) {
+    val muted = if (light) LightMuted else DarkMuted
+    Column(modifier) {
+        Text(label, color = muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp))
+        OutlinedTextField(
+            value, onChange, Modifier.fillMaxWidth(),
+            placeholder = { Text(placeholder, color = muted) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            colors = textFieldColors(light), shape = RoundedCornerShape(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun textFieldColors(light: Boolean) = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = if (light) LightGreen else DarkGreen,
+    unfocusedBorderColor = if (light) LightSurface2 else DarkSurface2,
+    focusedTextColor = if (light) LightText else DarkText,
+    unfocusedTextColor = if (light) LightText else DarkText,
+    cursorColor = if (light) LightGreen else DarkGreen,
+    focusedLabelColor = if (light) LightGreen else DarkGreen,
+    unfocusedLabelColor = if (light) LightMuted else DarkMuted
+)
+
+@Composable
+private fun chipColors(light: Boolean) = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = if (light) LightSurface2 else DarkSurface2,
+    selectedLabelColor = if (light) LightText else DarkText,
+    containerColor = if (light) LightSurface else DarkSurface,
+    labelColor = if (light) LightMuted else DarkMuted
+)
