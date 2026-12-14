@@ -20,6 +20,21 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+      - uses: actions/cache@v4
+        with:
+          path: app/lu-debug.keystore
+          key: lu-debug-signing-key-v1
+      - name: Create stable debug signing key on first run
+        run: |
+          if [ ! -f app/lu-debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore app/lu-debug.keystore \
+              -storepass android \
+              -alias lu-debug \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=LU Debug, OU=Android, O=LU, L=Moscow, ST=Moscow, C=RU"
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
