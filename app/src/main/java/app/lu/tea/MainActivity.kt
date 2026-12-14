@@ -1,10 +1,13 @@
 package app.lu.tea
 
+import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.util.Base64
 import android.view.HapticFeedbackConstants
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -312,6 +315,16 @@ private fun LuApp() {
     val accent = if (lightTheme) LightGreen else DarkGreen
     val mainText = if (lightTheme) LightText else DarkText
     val muted = if (lightTheme) LightMuted else DarkMuted
+
+    SideEffect {
+        val window = (context as? Activity)?.window
+        window?.statusBarColor = if (lightTheme) android.graphics.Color.rgb(240, 244, 240) else android.graphics.Color.rgb(13, 29, 22)
+        window?.navigationBarColor = if (lightTheme) android.graphics.Color.rgb(240, 244, 240) else android.graphics.Color.rgb(13, 29, 22)
+        window?.decorView?.systemUiVisibility = if (lightTheme) {
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        } else 0
+    }
 
     MaterialTheme(colorScheme = if (lightTheme) lightColorScheme(
         primary = accent, onPrimary = Color.White, background = bg, onBackground = mainText,
