@@ -41,6 +41,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -240,6 +242,7 @@ private fun LuApp() {
     var selected by remember { mutableStateOf<Tea?>(null) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf("Все") }
+    var catalogSortMode by remember { mutableStateOf("none") }
     var lightTheme by remember { mutableStateOf(prefs.getBoolean("light_theme", false)) }
     var customMethods by remember { mutableStateOf(prefs.getString("custom_methods", "").orEmpty().split("|").filter { it.isNotBlank() }) }
     var customVessels by remember { mutableStateOf(prefs.getString("custom_vessels", "").orEmpty().split("|").filter { it.isNotBlank() }) }
@@ -411,7 +414,8 @@ private fun LuApp() {
                     )
                     else -> CatalogScreen(
                         teas = teas, shops = shops, query = query, onQuery = { query = it },
-                        filter = filter, onFilter = { filter = it }, light = lightTheme,
+                        filter = filter, onFilter = { filter = it }, sortMode = catalogSortMode,
+                        onSortMode = { catalogSortMode = it }, light = lightTheme,
                         onAdd = { selected = null; screen = "form" },
                         onOpen = { selected = it; screen = "detail" }
                     )
@@ -454,18 +458,65 @@ private fun LuBottomBar(active: String, light: Boolean, onCatalog: () -> Unit, o
 @Composable
 private fun CatalogScreen(
     teas: List<Tea>, shops: List<TeaShop>, query: String, onQuery: (String) -> Unit,
-    filter: String, onFilter: (String) -> Unit, light: Boolean, onAdd: () -> Unit, onOpen: (Tea) -> Unit
+    filter: String, onFilter: (String) -> Unit, sortMode: String, onSortMode: (String) -> Unit,
+    light: Boolean, onAdd: () -> Unit, onOpen: (Tea) -> Unit
 ) {
     val main = if (light) LightText else DarkText
     val muted = if (light) LightMuted else DarkMuted
-    val shown = teas.filter { (filter == "Все" || it.type == filter) && it.name.contains(query, true) }.sortedByDescending { it.created }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+    val isSorted = sortMode != "none"
+    val filtered = teas.filter {
+        it.name.contains(query, true) && (isSorted || filter == "Все" || it.type == filter)
+    }
+    val shown = when (sortMode) {
+        "score_desc" -> filtered.sortedByDescending { it.score }
+        "score_asc" -> filtered.sortedBy { it.score }
+        "date_asc" -> filtered.sortedBy { it.created }
+        "date_desc" -> filtered.sortedByDescending { it.created }
+        else -> filtered.sortedByDescending { it.created }
+    }
+    val sortLabel = when (sortMode) {
+        "score_desc" -> "Оценка: сначала лучшие"
+        "score_asc" -> "Оценка: сначала ниже"
+        "date_desc" -> "Дата: сначала новые"
+        "date_asc" -> "Дата: сначала старые"
+        else -> "Сортировка"
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 17.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("LU", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = main)
                 Text("ТВОЯ КОЛЛЕКЦИЯ ЧАЯ", fontSize = 10.sp, letterSpacing = 2.sp, color = muted)
             }
-            Text(teas.size.toString() + " чаёв", color = muted, fontSize = 13.sp)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(teas.size.toString() + " чаёв", color = muted, fontSize = 12.sp)
+                Box {
+                    TextButton(onClick = { sortMenuExpanded = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
+                        Text(if (isSorted) "Сортировка: " + sortLabel.substringBefore(":") else "Сортировка", fontSize = 12.sp)
+                    }
+                    DropdownMenu(expanded = sortMenuExpanded, onDismissRequest = { sortMenuExpanded = false }) {
+                        DropdownMenuItem(text = { Text("Обычный список по категориям") }, onClick = {
+                            onSortMode("none"); sortMenuExpanded = false
+                        })
+                        Divider()
+                        DropdownMenuItem(text = { Text("По оценке — сначала лучшие") }, onClick = {
+                            onSortMode("score_desc"); sortMenuExpanded = false
+                        })
+                        DropdownMenuItem(text = { Text("По оценке — сначала ниже") }, onClick = {
+                            onSortMode("score_asc"); sortMenuExpanded = false
+                        })
+                        DropdownMenuItem(text = { Text("По дате — сначала новые") }, onClick = {
+                            onSortMode("date_desc"); sortMenuExpanded = false
+                        })
+                        DropdownMenuItem(text = { Text("По дате — сначала старые") }, onClick = {
+                            onSortMode("date_asc"); sortMenuExpanded = false
+                        })
+                    }
+                }
+            }
         }
         OutlinedTextField(
             value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
@@ -473,9 +524,21 @@ private fun CatalogScreen(
             leadingIcon = { Icon(Icons.Default.Search, null, tint = muted) }, singleLine = true,
             shape = RoundedCornerShape(15.dp), colors = textFieldColors(light)
         )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            (listOf("Все") + teaTypes).forEach { type ->
-                FilterChip(filter == type, { onFilter(type) }, label = { Text(type) }, colors = chipColors(light))
+        if (!isSorted) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                (listOf("Все") + teaTypes).forEach { type ->
+                    FilterChip(filter == type, { onFilter(type) }, label = { Text(type) }, colors = chipColors(light))
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Все категории · единый список", color = muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onSortMode("none") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                    Text("Сбросить", fontSize = 12.sp)
+                }
             }
         }
         if (shown.isEmpty()) {
@@ -499,11 +562,19 @@ private fun CatalogScreen(
                 Modifier.weight(1f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                shown.groupBy { it.type.ifBlank { "Без категории" } }.forEach { (type, group) ->
-                    item(key = "header-" + type) {
-                        Text(type.uppercase(), color = muted, fontSize = 10.sp, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 12.dp))
+                if (isSorted) {
+                    items(shown, key = { it.id }) { tea ->
+                        TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
                     }
-                    items(group, key = { it.id }) { tea -> TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) } }
+                } else {
+                    shown.groupBy { it.type.ifBlank { "Без категории" } }.forEach { (type, group) ->
+                        item(key = "header-" + type) {
+                            Text(type.uppercase(), color = muted, fontSize = 10.sp, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 12.dp))
+                        }
+                        items(group, key = { it.id }) { tea ->
+                            TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
+                        }
+                    }
                 }
             }
         }
@@ -540,6 +611,45 @@ private fun TeaRow(tea: Tea, shop: TeaShop?, light: Boolean, onClick: () -> Unit
         Box(Modifier.width(46.dp).height(42.dp).clip(RoundedCornerShape(10.dp)).background(scoreColor(tea.score, light)), contentAlignment = Alignment.Center) {
             Text(tea.score.toString(), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = if (light) LightText else DarkBg)
         }
+    }
+}
+
+@Composable
+private fun ChoicePill(
+    label: String, selected: Boolean, light: Boolean, onClick: () -> Unit, dotColor: Color? = null
+) {
+    val textColor = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val selectedBg = if (light) Color(0xFFDCE8DE) else Color(0xFF244535)
+    val normalBg = if (light) LightSurface else DarkSurface
+    val borderColor = if (selected) {
+        if (light) LightGreen.copy(alpha = 0.75f) else DarkGreen.copy(alpha = 0.8f)
+    } else {
+        if (light) LightSurface2 else DarkSurface2
+    }
+    Row(
+        Modifier.width(124.dp).height(44.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (selected) selectedBg else normalBg)
+            .border(1.dp, borderColor, RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (dotColor != null) {
+            Box(Modifier.size(8.dp).background(dotColor, CircleShape))
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            label,
+            color = if (selected) (if (light) LightGreen else Color(0xFFA9C5B0)) else textColor,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -600,9 +710,14 @@ private fun TeaFormScreen(
             Field("Название *", name, { name = it }, "Например, Да Хун Пао", light)
             StepSlider("Оценка", score, 0, 100, light, "баллов") { score = it }
             Text("ТИП ЧАЯ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
-            teaTypes.chunked(3).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    row.forEach { option -> FilterChip(type == option, { type = option }, label = { Text(option, fontSize = 11.sp) }, colors = chipColors(light)) }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val typeColors = listOf(
+                    Color(0xFF8DAE7F), Color(0xFFD8D5B1), Color(0xFFD4B76C), Color(0xFF9BAA70),
+                    Color(0xFF92765B), Color(0xFF738D68), Color(0xFFC17A58), Color(0xFF8C6254),
+                    Color(0xFF799C9B), Color(0xFF9A9F9A)
+                )
+                teaTypes.forEachIndexed { index, option ->
+                    ChoicePill(option, type == option, light, { type = option }, typeColors[index])
                 }
             }
             Text("ЗАМЕТКИ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
@@ -610,14 +725,52 @@ private fun TeaFormScreen(
                 placeholder = { Text("Аромат, вкус, впечатления...", color = muted) },
                 colors = textFieldColors(light), shape = RoundedCornerShape(14.dp))
             Text("ДЕСКРИПТОРЫ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            var expandedDescriptorGroup by remember { mutableStateOf<String?>(null) }
             groups.forEach { (group, values) ->
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(group, color = muted, fontSize = 12.sp)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (light) LightSurface else DarkSurface)
+                            .clickable { expandedDescriptorGroup = if (expandedDescriptorGroup == group) null else group }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(group, color = main, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        val selectedCount = values.count { tags.contains(it) }
+                        if (selectedCount > 0) Text(selectedCount.toString(), color = accent, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
+                        Icon(
+                            if (expandedDescriptorGroup == group) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            null, tint = muted
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = expandedDescriptorGroup == group,
+                        onDismissRequest = { expandedDescriptorGroup = null },
+                        modifier = Modifier.heightIn(max = 360.dp)
+                    ) {
                         values.forEach { tag ->
-                            FilterChip(tags.contains(tag), { tags = if (tags.contains(tag)) tags - tag else tags + tag },
-                                label = { Text(tag, fontSize = 11.sp) }, colors = chipColors(light))
+                            DropdownMenuItem(
+                                text = { Text(tag) },
+                                leadingIcon = { Checkbox(checked = tags.contains(tag), onCheckedChange = null) },
+                                onClick = { tags = if (tags.contains(tag)) tags - tag else tags + tag }
+                            )
                         }
+                    }
+                }
+            }
+            if (tags.isNotEmpty()) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    tags.forEach { tag ->
+                        AssistChip(
+                            onClick = { tags = tags - tag },
+                            label = { Text(tag, fontSize = 11.sp) },
+                            trailingIcon = { Icon(Icons.Default.Close, null, modifier = Modifier.size(14.dp)) },
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (light) LightSurface2 else DarkSurface2,
+                                labelColor = main,
+                                trailingIconContentColor = muted
+                            )
+                        )
                     }
                 }
             }
@@ -669,14 +822,14 @@ private fun TeaFormScreen(
             Divider(color = surface2)
             Text("КАК ЗАВАРИВАЛ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
             Text("СПОСОБ", color = muted, fontSize = 11.sp)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                methods.forEach { option -> FilterChip(method == option, { method = option }, label = { Text(option) }, colors = chipColors(light)) }
-                OutlinedButton(onClick = { customMethodDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Icon(Icons.Default.Add, null); Text("Свой", fontSize = 11.sp) }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                methods.distinct().forEach { option -> ChoicePill(option, method == option, light, { method = option }) }
+                ChoicePill("＋ Свой", false, light, { customMethodDialog = true })
             }
             Text("ПОСУДА", color = muted, fontSize = 11.sp)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                vessels.forEach { option -> FilterChip(vessel == option, { vessel = option }, label = { Text(option, fontSize = 11.sp) }, colors = chipColors(light)) }
-                OutlinedButton(onClick = { customVesselDialog = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Icon(Icons.Default.Add, null); Text("Своя", fontSize = 11.sp) }
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                vessels.distinct().forEach { option -> ChoicePill(option, vessel == option, light, { vessel = option }) }
+                ChoicePill("＋ Своя", false, light, { customVesselDialog = true })
             }
             StepSlider("Температура воды", temp, 40, 100, light, "°C") { temp = it }
             Field("Дополнительно", brew, { brew = it }, "Например, 5 г на 100 мл", light)
@@ -812,58 +965,82 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
     val accent = if (light) LightGreen else DarkGreen
     val surface = if (light) LightSurface else DarkSurface
     var confirmDelete by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             IconButton(onBack) { Icon(Icons.Default.ArrowBack, null, tint = main) }
             Spacer(Modifier.weight(1f))
             IconButton(onEdit) { Icon(Icons.Default.Edit, null, tint = accent) }
             IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, null, tint = Color(0xFFB87972)) }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (tea.photos.isNotEmpty()) {
-                AsyncImage(tea.photos.first(), null, Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(18.dp)))
-                if (tea.photos.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tea.photos.drop(1).forEach { AsyncImage(it, null, Modifier.size(66.dp).clip(RoundedCornerShape(10.dp))) }
-                }
-                Spacer(Modifier.height(16.dp))
-            }
-            Text(tea.type.uppercase(), color = accent, fontSize = 11.sp, letterSpacing = 2.sp)
-            Text(tea.name, fontSize = 30.sp, fontWeight = FontWeight.Medium, lineHeight = 36.sp, color = main)
-            Spacer(Modifier.height(22.dp))
-            Box(Modifier.size(116.dp).clip(CircleShape).background(scoreColor(tea.score, light)), contentAlignment = Alignment.Center) {
-                Text(tea.score.toString(), fontSize = 47.sp, fontWeight = FontWeight.Light, color = if (light) LightText else DarkBg)
-            }
-            if (tea.note.isNotBlank()) { DetailSection("Заметки", accent); Text(tea.note, color = main, fontSize = 15.sp, lineHeight = 23.sp) }
-            if (tea.descriptors.isNotEmpty()) {
-                DetailSection("Дескрипторы", accent)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    tea.descriptors.forEach { AssistChip({}, label = { Text(it) }, colors = AssistChipDefaults.assistChipColors(containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main)) }
-                }
-            }
-            if (tea.shop.isNotBlank()) {
-                DetailSection("Магазин", accent)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (shop?.logo?.isNotBlank() == true) AsyncImage(shop.logo, null, Modifier.size(30.dp).clip(CircleShape))
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(tea.shop, color = main)
-                        shop?.address?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 12.sp) }
-                        shop?.website?.takeIf { it.isNotBlank() }?.let { Text(it, color = accent, fontSize = 12.sp) }
+                AsyncImage(
+                    model = tea.photos.first(),
+                    contentDescription = "Фото чая",
+                    modifier = Modifier.fillMaxWidth().height(270.dp),
+                    contentScale = ContentScale.Crop
+                )
+                if (tea.photos.size > 1) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        tea.photos.drop(1).forEach { photo ->
+                            AsyncImage(photo, null, Modifier.size(68.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                        }
                     }
                 }
-                shop?.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 5.dp)) }
+            } else {
+                Spacer(Modifier.height(8.dp))
             }
-            if (tea.price.isNotBlank() || tea.weight.isNotBlank()) {
-                DetailSection("Стоимость и вес", accent)
-                Text("Цена: " + tea.price.ifBlank { "—" } + " ₽   Вес: " + tea.weight.ifBlank { "—" } + " г", color = main)
-                val p = moneyValue(tea.price); val w = moneyValue(tea.weight)
-                if (p != null && w != null && w > 0) Text("₽" + "%.2f".format(p / w) + " / г", color = accent)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp)) {
+                Text(tea.type.uppercase(), color = accent, fontSize = 11.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 16.dp))
+                Text(tea.name, fontSize = 30.sp, fontWeight = FontWeight.Medium, lineHeight = 36.sp, color = main)
+                Spacer(Modifier.height(20.dp))
+                ScoreDisplay(tea.score, light)
+                if (tea.note.isNotBlank()) {
+                    DetailSection("Заметки", accent)
+                    Text(tea.note, color = main, fontSize = 15.sp, lineHeight = 23.sp)
+                }
+                if (tea.descriptors.isNotEmpty()) {
+                    DetailSection("Дескрипторы", accent)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        tea.descriptors.forEach { tag ->
+                            AssistChip({}, label = { Text(tag) }, colors = AssistChipDefaults.assistChipColors(
+                                containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main
+                            ))
+                        }
+                    }
+                }
+                if (tea.shop.isNotBlank()) {
+                    DetailSection("Магазин", accent)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (shop?.logo?.isNotBlank() == true) AsyncImage(shop.logo, null, Modifier.size(30.dp).clip(CircleShape))
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(tea.shop, color = main)
+                            shop?.address?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 12.sp) }
+                            shop?.website?.takeIf { it.isNotBlank() }?.let { Text(it, color = accent, fontSize = 12.sp) }
+                        }
+                    }
+                    shop?.note?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted, fontSize = 13.sp, modifier = Modifier.padding(top = 5.dp)) }
+                }
+                if (tea.price.isNotBlank() || tea.weight.isNotBlank()) {
+                    DetailSection("Стоимость и вес", accent)
+                    Text("Цена: " + tea.price.ifBlank { "—" } + " ₽   Вес: " + tea.weight.ifBlank { "—" } + " г", color = main)
+                    val price = moneyValue(tea.price); val weight = moneyValue(tea.weight)
+                    if (price != null && weight != null && weight > 0) Text("₽" + "%.2f".format(price / weight) + " / г", color = accent)
+                }
+                DetailSection("Как заваривал", accent)
+                Text(tea.method + " · " + tea.vessel + " · " + tea.temp + " °C", color = main)
+                if (tea.brewNote.isNotBlank()) Text(tea.brewNote, color = muted, modifier = Modifier.padding(top = 5.dp))
+                DetailSection("Добавлено", accent)
+                Text(SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(tea.created)), color = muted, fontSize = 12.sp)
+                Spacer(Modifier.height(30.dp))
             }
-            DetailSection("Как заваривал", accent)
-            Text(tea.method + " · " + tea.vessel + " · " + tea.temp + " °C", color = main)
-            if (tea.brewNote.isNotBlank()) Text(tea.brewNote, color = muted, modifier = Modifier.padding(top = 5.dp))
-            DetailSection("Добавлено", accent)
-            Text(SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(tea.created)), color = muted, fontSize = 12.sp)
-            Spacer(Modifier.height(30.dp))
         }
     }
     if (confirmDelete) {
@@ -877,6 +1054,43 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена", color = accent) } },
             containerColor = surface
         )
+    }
+}
+
+@Composable
+private fun ScoreDisplay(score: Int, light: Boolean) {
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val track = if (light) LightSurface2 else DarkSurface2
+    val fraction = (score.coerceIn(0, 100) / 100f)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(score.toString(), fontSize = 58.sp, fontWeight = FontWeight.Light, color = main, lineHeight = 64.sp)
+        Text("ОЦЕНКА ИЗ 100", color = muted, fontSize = 10.sp, letterSpacing = 2.sp)
+        Spacer(Modifier.height(15.dp))
+        BoxWithConstraints(
+            Modifier.fillMaxWidth(0.86f).height(9.dp).clip(CircleShape)
+        ) {
+            val fullWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+            Box(Modifier.fillMaxSize().background(track))
+            if (score > 0) {
+                Box(
+                    Modifier.fillMaxHeight().fillMaxWidth(fraction)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFFD45F62),
+                                    Color(0xFFE18D63),
+                                    Color(0xFFE0C36E),
+                                    Color(0xFFB5C875),
+                                    Color(0xFF62A982)
+                                ),
+                                startX = 0f,
+                                endX = fullWidthPx
+                            )
+                        )
+                )
+            }
+        }
     }
 }
 
