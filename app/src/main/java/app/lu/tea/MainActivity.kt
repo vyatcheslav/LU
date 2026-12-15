@@ -1152,7 +1152,7 @@ private fun SettingsScreen(
         }
         SettingsCard("О ПРИЛОЖЕНИИ", surface, muted) {
             Text(".357", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("Личный каталог чая · версия 1.3.0", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("Личный каталог чая · версия 1.3.1", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             Text("Данные хранятся на устройстве. Резервную копию можно сохранить в файл и перенести на другое устройство.", color = muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 9.dp))
         }
     }
