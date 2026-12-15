@@ -37,8 +37,11 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=LU Debug, OU=Android, O=LU, L=Moscow, ST=Moscow, C=RU"
           fi
-      - name: Verify uploaded launcher image
+      - name: Restore exact uploaded launcher image
         run: |
+          cat assets/launcher/restore/icon.b64.* > /tmp/lu-icon.b64
+          test "$(wc -c < /tmp/lu-icon.b64)" -eq 30480
+          base64 --decode /tmp/lu-icon.b64 > app/src/main/res/drawable-nodpi/ic_launcher_image.webp
           ACTUAL_SHA=$(sha256sum app/src/main/res/drawable-nodpi/ic_launcher_image.webp | cut -d' ' -f1)
           test "$ACTUAL_SHA" = "5be2d75e8d74829de6c9c7524634f9f74f6db12dbfb81dda435f613b568c8ffc"
           file app/src/main/res/drawable-nodpi/ic_launcher_image.webp
