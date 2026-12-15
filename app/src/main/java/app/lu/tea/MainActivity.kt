@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,6 +43,10 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -59,6 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.delay
 
 private val DarkBg = Color(0xFF0D1D16)
 private val DarkSurface = Color(0xFF142F25)
@@ -89,7 +95,14 @@ data class Tea(
     val temp: Int = 90,
     val brewNote: String = "",
     val photos: List<String> = emptyList(),
-    val created: Long = System.currentTimeMillis()
+    val created: Long = System.currentTimeMillis(),
+    val repeatPurchase: String = "",
+    val country: String = "",
+    val region: String = "",
+    val factory: String = "",
+    val harvestYear: String = "",
+    val isGaba: Boolean = false,
+    val isAromatized: Boolean = false
 )
 
 data class TeaShop(
@@ -160,6 +173,10 @@ private fun teaToJson(tea: Tea, context: Context? = null): JSONObject {
         .put("method", tea.method).put("vessel", tea.vessel).put("temp", tea.temp)
         .put("brew", tea.brewNote).put("tags", JSONArray(tea.descriptors))
         .put("photos", photos).put("created", tea.created)
+        .put("repeatPurchase", tea.repeatPurchase)
+        .put("country", tea.country).put("region", tea.region).put("factory", tea.factory)
+        .put("harvestYear", tea.harvestYear).put("isGaba", tea.isGaba)
+        .put("isAromatized", tea.isAromatized)
 }
 
 private fun jsonToTea(item: JSONObject, context: Context? = null): Tea {
@@ -180,7 +197,11 @@ private fun jsonToTea(item: JSONObject, context: Context? = null): Tea {
         note = item.optString("note"), descriptors = descriptors,
         method = item.optString("method", "Пролив"), vessel = item.optString("vessel", "Гайвань"),
         temp = item.optInt("temp", 90).coerceIn(40, 100), brewNote = item.optString("brew"),
-        photos = photos, created = item.optLong("created", System.currentTimeMillis())
+        photos = photos, created = item.optLong("created", System.currentTimeMillis()),
+        repeatPurchase = item.optString("repeatPurchase"),
+        country = item.optString("country"), region = item.optString("region"),
+        factory = item.optString("factory"), harvestYear = item.optString("harvestYear"),
+        isGaba = item.optBoolean("isGaba", false), isAromatized = item.optBoolean("isAromatized", false)
     )
 }
 
@@ -222,6 +243,11 @@ private fun readShops(raw: String): List<TeaShop> = runCatching {
 }.getOrDefault(emptyList())
 
 private val teaTypes = listOf("Зелёный", "Белый", "Жёлтый", "Улун", "Шу пуэр", "Шэн пуэр", "Красный", "Чёрный", "Травяной", "Другой")
+private val teaTypeColors = listOf(
+    Color(0xFF8DAE7F), Color(0xFFD8D5B1), Color(0xFFD4B76C), Color(0xFF9BAA70),
+    Color(0xFF92765B), Color(0xFF738D68), Color(0xFFC17A58), Color(0xFF8C6254),
+    Color(0xFF799C9B), Color(0xFF9A9F9A)
+)
 
 private fun scoreColor(score: Int, light: Boolean): Color = when (score) {
     in 85..100 -> if (light) Color(0xFFB5D2B9) else Color(0xFF86A98F)
@@ -244,6 +270,7 @@ private fun LuApp() {
     var filter by remember { mutableStateOf("Все") }
     var catalogSortMode by remember { mutableStateOf("none") }
     var lightTheme by remember { mutableStateOf(prefs.getBoolean("light_theme", false)) }
+    var lastBackupAt by remember { mutableLongStateOf(prefs.getLong("last_backup_at", 0L)) }
     var customMethods by remember { mutableStateOf(prefs.getString("custom_methods", "").orEmpty().split("|").filter { it.isNotBlank() }) }
     var customVessels by remember { mutableStateOf(prefs.getString("custom_vessels", "").orEmpty().split("|").filter { it.isNotBlank() }) }
 
@@ -269,7 +296,7 @@ private fun LuApp() {
             runCatching {
                 val root = JSONObject()
                     .put("app", "LU")
-                    .put("schemaVersion", 2)
+                    .put("schemaVersion", 3)
                     .put("createdAt", System.currentTimeMillis())
                     .put("lightTheme", lightTheme)
                     .put("customMethods", JSONArray(customMethods))
@@ -281,7 +308,11 @@ private fun LuApp() {
                 root.put("teas", teaArray).put("shops", shopArray)
                 context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(root.toString(2)) }
                     ?: error("Не удалось записать файл")
-            }.onSuccess { Toast.makeText(context, "Резервная копия сохранена", Toast.LENGTH_LONG).show() }
+            }.onSuccess {
+                lastBackupAt = System.currentTimeMillis()
+                prefs.edit().putLong("last_backup_at", lastBackupAt).apply()
+                Toast.makeText(context, "Резервная копия сохранена", Toast.LENGTH_LONG).show()
+            }
                 .onFailure { Toast.makeText(context, "Ошибка сохранения: " + it.message, Toast.LENGTH_LONG).show() }
         }
     }
@@ -403,6 +434,8 @@ private fun LuApp() {
                     "settings" -> SettingsScreen(
                         count = teas.size,
                         shopsCount = shops.size,
+                        photosCount = teas.sumOf { it.photos.size },
+                        lastBackupAt = lastBackupAt,
                         light = lightTheme,
                         onTheme = {
                             lightTheme = it
@@ -456,6 +489,121 @@ private fun LuBottomBar(active: String, light: Boolean, onCatalog: () -> Unit, o
 }
 
 @Composable
+private fun StatsOverview(teas: List<Tea>, light: Boolean) {
+    var expanded by remember { mutableStateOf(true) }
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val surface = if (light) LightSurface else DarkSurface
+    val surface2 = if (light) LightSurface2 else DarkSurface2
+    val accent = if (light) LightGreen else DarkGreen
+    val entries = teaTypes.mapIndexed { index, type ->
+        Triple(type, teas.count { it.type == type }, teaTypeColors[index])
+    }.filter { it.second > 0 }
+    val total = teas.size
+    val average = if (total > 0) teas.map { it.score }.average() else 0.0
+    val totalPrice = teas.sumOf { moneyValue(it.price) ?: 0.0 }
+    val favoriteDescriptor = teas.flatMap { it.descriptors }
+        .groupingBy { it }.eachCount().maxByOrNull { it.value }
+    val bestTea = teas.maxByOrNull { it.score }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(18.dp)).background(surface)
+            .border(1.dp, surface2.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+            .padding(14.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Статистика коллекции", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("$total чаёв в каталоге", color = muted, fontSize = 11.sp)
+            }
+            Text(if (expanded) "Свернуть" else "Показать", color = accent, fontSize = 12.sp)
+            Icon(
+                if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                null, tint = accent, modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(12.dp))
+            if (total == 0) {
+                Text("Добавь первые чаи — здесь появится распределение коллекции и интересные показатели.", color = muted, fontSize = 13.sp, lineHeight = 19.sp)
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val width = 15.dp.toPx()
+                            drawArc(
+                                color = surface2, startAngle = -90f, sweepAngle = 360f,
+                                useCenter = false, style = Stroke(width = width, cap = StrokeCap.Butt)
+                            )
+                            var start = -90f
+                            entries.forEach { (_, count, color) ->
+                                val sweep = count.toFloat() / total.toFloat() * 360f
+                                drawArc(
+                                    color = color, startAngle = start, sweepAngle = sweep,
+                                    useCenter = false, style = Stroke(width = width, cap = StrokeCap.Butt)
+                                )
+                                start += sweep
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(total.toString(), color = main, fontSize = 27.sp, fontWeight = FontWeight.Medium)
+                            Text("ЧАЁВ", color = muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                        }
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Ты попробовал", color = muted, fontSize = 11.sp)
+                        Text("$total чаёв", color = main, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text(entries.size.toString() + " категорий", color = muted, fontSize = 12.sp)
+                        bestTea?.let { Text("Лучшая оценка: " + it.name + " · " + it.score, color = accent, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    entries.chunked(2).forEach { rowItems ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rowItems.forEach { (type, count, color) ->
+                                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(Modifier.size(8.dp).background(color, CircleShape))
+                                    Text(type, color = muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 6.dp))
+                                    Text(count.toString(), color = main, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StatTile("Средняя оценка", "%.1f".format(Locale.getDefault(), average), surface2, main, muted)
+                    StatTile("Стоимость в каталоге", "₽" + "%.0f".format(Locale.getDefault(), totalPrice), surface2, main, muted)
+                    StatTile("Частый дескриптор", favoriteDescriptor?.key ?: "—", surface2, main, muted)
+                    StatTile("Чаёв с фото", teas.count { it.photos.isNotEmpty() }.toString(), surface2, main, muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatTile(title: String, value: String, background: Color, main: Color, muted: Color) {
+    Column(
+        Modifier.widthIn(min = 112.dp, max = 156.dp).clip(RoundedCornerShape(12.dp))
+            .background(background).padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
+        Text(title, color = muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, color = main, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 private fun CatalogScreen(
     teas: List<Tea>, shops: List<TeaShop>, query: String, onQuery: (String) -> Unit,
     filter: String, onFilter: (String) -> Unit, sortMode: String, onSortMode: (String) -> Unit,
@@ -463,10 +611,44 @@ private fun CatalogScreen(
 ) {
     val main = if (light) LightText else DarkText
     val muted = if (light) LightMuted else DarkMuted
+    val surface = if (light) LightSurface else DarkSurface
+    val surface2 = if (light) LightSurface2 else DarkSurface2
+    val accent = if (light) LightGreen else DarkGreen
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    var filtersExpanded by remember { mutableStateOf(false) }
+    var shopDropdownExpanded by remember { mutableStateOf(false) }
+    var shopFilter by remember { mutableStateOf("Все магазины") }
+    var minScoreFilter by remember { mutableIntStateOf(0) }
+    var repeatFilter by remember { mutableStateOf("") }
+    var gabaOnly by remember { mutableStateOf(false) }
+    var aromatizedOnly by remember { mutableStateOf(false) }
+
     val isSorted = sortMode != "none"
-    val filtered = teas.filter {
-        it.name.contains(query, true) && (isSorted || filter == "Все" || it.type == filter)
+    val activeAdvancedFilters = (if (shopFilter != "Все магазины") 1 else 0) +
+        (if (minScoreFilter > 0) 1 else 0) + (if (repeatFilter.isNotBlank()) 1 else 0) +
+        (if (gabaOnly) 1 else 0) + (if (aromatizedOnly) 1 else 0)
+
+    val filtered = teas.filter { tea ->
+        val searchable = listOf(
+            tea.name, tea.type, tea.shop, tea.note, tea.descriptors.joinToString(" "),
+            tea.country, tea.region, tea.factory, tea.harvestYear,
+            if (tea.isGaba) "габа gaba gaba tea" else "",
+            if (tea.isAromatized) "ароматизированный ароматизация ароматизирован" else "",
+            when (tea.repeatPurchase) {
+                "yes" -> "повторить повторная покупка"
+                "maybe" -> "возможно повторить"
+                "no" -> "не брать не повторять"
+                else -> ""
+            }
+        ).joinToString(" ")
+        val queryMatches = query.isBlank() || searchable.contains(query.trim(), ignoreCase = true)
+        queryMatches &&
+            (isSorted || filter == "Все" || tea.type == filter) &&
+            (shopFilter == "Все магазины" || tea.shop == shopFilter) &&
+            tea.score >= minScoreFilter &&
+            (repeatFilter.isBlank() || tea.repeatPurchase == repeatFilter) &&
+            (!gabaOnly || tea.isGaba) &&
+            (!aromatizedOnly || tea.isAromatized)
     }
     val shown = when (sortMode) {
         "score_desc" -> filtered.sortedByDescending { it.score }
@@ -518,15 +700,75 @@ private fun CatalogScreen(
                 }
             }
         }
+
+        StatsOverview(teas, light)
+
         OutlinedTextField(
             value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            placeholder = { Text("Найти чай", color = muted) },
+            placeholder = { Text("Поиск по названию, магазину, заметкам, ГАБА…", color = muted) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = muted) }, singleLine = true,
             shape = RoundedCornerShape(15.dp), colors = textFieldColors(light)
         )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = { filtersExpanded = !filtersExpanded }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Text(if (filtersExpanded) "Скрыть фильтры" else "Фильтры" + if (activeAdvancedFilters > 0) " · $activeAdvancedFilters" else "", color = accent)
+            }
+            if (activeAdvancedFilters > 0) {
+                TextButton(onClick = {
+                    shopFilter = "Все магазины"; minScoreFilter = 0; repeatFilter = ""
+                    gabaOnly = false; aromatizedOnly = false
+                }, contentPadding = PaddingValues(start = 8.dp, end = 0.dp)) { Text("Сбросить", color = muted, fontSize = 12.sp) }
+            }
+        }
+        if (filtersExpanded) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 3.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(surface).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box {
+                    TextButton(onClick = { shopDropdownExpanded = true }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Text("Магазин: $shopFilter", color = main)
+                    }
+                    DropdownMenu(expanded = shopDropdownExpanded, onDismissRequest = { shopDropdownExpanded = false }) {
+                        DropdownMenuItem(text = { Text("Все магазины") }, onClick = {
+                            shopFilter = "Все магазины"; shopDropdownExpanded = false
+                        })
+                        shops.forEach { shop ->
+                            DropdownMenuItem(text = { Text(shop.name) }, onClick = {
+                                shopFilter = shop.name; shopDropdownExpanded = false
+                            })
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Минимальная оценка: $minScoreFilter", color = main, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { minScoreFilter = 0 }, contentPadding = PaddingValues(0.dp)) { Text("Сбросить", color = muted, fontSize = 11.sp) }
+                }
+                Slider(
+                    value = minScoreFilter.toFloat(), onValueChange = { minScoreFilter = (it / 5f).toInt() * 5 },
+                    valueRange = 0f..100f, steps = 19,
+                    colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent, inactiveTrackColor = surface2)
+                )
+                Text("Повторная покупка", color = muted, fontSize = 11.sp)
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(repeatFilter == "yes", { repeatFilter = if (repeatFilter == "yes") "" else "yes" }, label = { Text("Повторить") }, colors = chipColors(light))
+                    FilterChip(repeatFilter == "maybe", { repeatFilter = if (repeatFilter == "maybe") "" else "maybe" }, label = { Text("Возможно") }, colors = chipColors(light))
+                    FilterChip(repeatFilter == "no", { repeatFilter = if (repeatFilter == "no") "" else "no" }, label = { Text("Не брать") }, colors = chipColors(light))
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(gabaOnly, { gabaOnly = !gabaOnly }, label = { Text("ГАБА") }, colors = chipColors(light))
+                    FilterChip(aromatizedOnly, { aromatizedOnly = !aromatizedOnly }, label = { Text("Ароматизированный") }, colors = chipColors(light))
+                }
+            }
+        }
+
         if (!isSorted) {
             Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 11.dp),
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 (listOf("Все") + teaTypes).forEach { type ->
@@ -534,7 +776,7 @@ private fun CatalogScreen(
                 }
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Все категории · единый список", color = muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { onSortMode("none") }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
                     Text("Сбросить", fontSize = 12.sp)
@@ -544,15 +786,15 @@ private fun CatalogScreen(
         if (shown.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(25.dp)) {
-                    Box(Modifier.size(72.dp).clip(CircleShape).background(if (light) LightSurface2 else DarkSurface2), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.BookmarkBorder, null, tint = if (light) LightGreen else DarkGreen, modifier = Modifier.size(32.dp))
+                    Box(Modifier.size(72.dp).clip(CircleShape).background(surface2), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.BookmarkBorder, null, tint = accent, modifier = Modifier.size(32.dp))
                     }
                     Spacer(Modifier.height(17.dp))
                     Text(if (teas.isEmpty()) "Здесь появится твой чай" else "Ничего не найдено", fontSize = 19.sp, color = main)
                     Spacer(Modifier.height(6.dp))
-                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию .357" else "Измени запрос или фильтр", color = muted, fontSize = 13.sp)
+                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию .357" else "Измени запрос или фильтры", color = muted, fontSize = 13.sp)
                     Spacer(Modifier.height(17.dp))
-                    Button(onAdd, colors = ButtonDefaults.buttonColors(containerColor = if (light) LightGreen else DarkGreen, contentColor = Color.White)) {
+                    Button(onAdd, colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White)) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Добавить чай")
                     }
                 }
@@ -581,6 +823,12 @@ private fun CatalogScreen(
     }
 }
 
+private fun accentColorForTea(status: String, light: Boolean): Color = when (status) {
+    "yes" -> if (light) Color(0xFF47745B) else Color(0xFF9FC6A7)
+    "maybe" -> if (light) Color(0xFF9A7B37) else Color(0xFFD7BD7A)
+    else -> if (light) Color(0xFFB26464) else Color(0xFFD29A91)
+}
+
 @Composable
 private fun TeaRow(tea: Tea, shop: TeaShop?, light: Boolean, onClick: () -> Unit) {
     val text = if (light) LightText else DarkText
@@ -603,6 +851,12 @@ private fun TeaRow(tea: Tea, shop: TeaShop?, light: Boolean, onClick: () -> Unit
                 Text(
                     listOf(tea.shop, if (tea.weight.isNotBlank()) tea.weight + " г" else "").filter { it.isNotBlank() }.joinToString(" · ").ifBlank { tea.type },
                     fontSize = 12.sp, color = muted, maxLines = 1, modifier = Modifier.padding(start = if (shop?.logo?.isNotBlank() == true) 4.dp else 0.dp)
+                )
+            }
+            if (tea.repeatPurchase.isNotBlank()) {
+                Text(
+                    when (tea.repeatPurchase) { "yes" -> "Повторить покупку"; "maybe" -> "Возможно"; else -> "Не брать" },
+                    fontSize = 10.sp, color = accentColorForTea(tea.repeatPurchase, light)
                 )
             }
             val price = moneyValue(tea.price); val weight = moneyValue(tea.weight)
@@ -679,6 +933,18 @@ private fun TeaFormScreen(
     var brew by remember { mutableStateOf(initial?.brewNote.orEmpty()) }
     var customTag by remember { mutableStateOf("") }
     var photos by remember { mutableStateOf(initial?.photos ?: emptyList()) }
+    var repeatPurchase by remember { mutableStateOf(initial?.repeatPurchase.orEmpty()) }
+    var country by remember { mutableStateOf(initial?.country.orEmpty()) }
+    var region by remember { mutableStateOf(initial?.region.orEmpty()) }
+    var factory by remember { mutableStateOf(initial?.factory.orEmpty()) }
+    var harvestYear by remember { mutableStateOf(initial?.harvestYear.orEmpty()) }
+    var isGaba by remember { mutableStateOf(initial?.isGaba ?: false) }
+    var isAromatized by remember { mutableStateOf(initial?.isAromatized ?: false) }
+    var originExpanded by remember { mutableStateOf(
+        !initial?.country.isNullOrBlank() || !initial?.region.isNullOrBlank() ||
+        !initial?.factory.isNullOrBlank() || !initial?.harvestYear.isNullOrBlank() ||
+        initial?.isGaba == true || initial?.isAromatized == true
+    ) }
     var shopDialog by remember { mutableStateOf(false) }
     var editingShop by remember { mutableStateOf<TeaShop?>(null) }
     var customMethodDialog by remember { mutableStateOf(false) }
@@ -711,13 +977,52 @@ private fun TeaFormScreen(
             StepSlider("Оценка", score, 0, 100, light, "баллов") { score = it }
             Text("ТИП ЧАЯ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val typeColors = listOf(
-                    Color(0xFF8DAE7F), Color(0xFFD8D5B1), Color(0xFFD4B76C), Color(0xFF9BAA70),
-                    Color(0xFF92765B), Color(0xFF738D68), Color(0xFFC17A58), Color(0xFF8C6254),
-                    Color(0xFF799C9B), Color(0xFF9A9F9A)
-                )
                 teaTypes.forEachIndexed { index, option ->
-                    ChoicePill(option, type == option, light, { type = option }, typeColors[index])
+                    ChoicePill(option, type == option, light, { type = option }, teaTypeColors[index])
+                }
+            }
+            Text("ПОВТОРНАЯ ПОКУПКА", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoicePill("Повторить", repeatPurchase == "yes", light, { repeatPurchase = if (repeatPurchase == "yes") "" else "yes" })
+                ChoicePill("Возможно", repeatPurchase == "maybe", light, { repeatPurchase = if (repeatPurchase == "maybe") "" else "maybe" })
+                ChoicePill("Не брать", repeatPurchase == "no", light, { repeatPurchase = if (repeatPurchase == "no") "" else "no" })
+            }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                    .background(if (light) LightSurface else DarkSurface).padding(12.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { originExpanded = !originExpanded },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Происхождение и обработка", color = main, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (originExpanded) "Дополнительные сведения о чае" else "Страна, регион, фабрика, год и особенности",
+                            color = muted, fontSize = 11.sp
+                        )
+                    }
+                    Icon(
+                        if (originExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        null, tint = accent
+                    )
+                }
+                if (originExpanded) {
+                    Spacer(Modifier.height(10.dp))
+                    Field("Страна", country, { country = it }, "Например, Китай", light)
+                    Field("Регион", region, { region = it }, "Например, Юньнань", light)
+                    Field("Фабрика", factory, { factory = it }, "Название фабрики или производителя", light)
+                    Field("Год", harvestYear, { harvestYear = it }, "Например, 2022", light, keyboardType = KeyboardType.Number)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(isGaba, { isGaba = it }, colors = CheckboxDefaults.colors(checkedColor = accent))
+                            Text("ГАБА", color = main, fontSize = 13.sp)
+                        }
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(isAromatized, { isAromatized = it }, colors = CheckboxDefaults.colors(checkedColor = accent))
+                            Text("Ароматизация", color = main, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
             Text("ЗАМЕТКИ", color = muted, fontSize = 11.sp, letterSpacing = 1.sp)
@@ -890,7 +1195,10 @@ private fun TeaFormScreen(
                 id = initial?.id ?: System.currentTimeMillis(), name = name.trim(), type = type, score = score,
                 shop = shopName.trim(), price = price, weight = weight, note = note, descriptors = tags.distinct(),
                 method = method, vessel = vessel, temp = temp, brewNote = brew, photos = photos,
-                created = initial?.created ?: System.currentTimeMillis()
+                created = initial?.created ?: System.currentTimeMillis(),
+                repeatPurchase = repeatPurchase,
+                country = country.trim(), region = region.trim(), factory = factory.trim(),
+                harvestYear = harvestYear.trim(), isGaba = isGaba, isAromatized = isAromatized
             ))
         }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(18.dp).height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White), shape = RoundedCornerShape(15.dp)) {
@@ -965,6 +1273,8 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
     val accent = if (light) LightGreen else DarkGreen
     val surface = if (light) LightSurface else DarkSurface
     var confirmDelete by remember { mutableStateOf(false) }
+    var timerVisible by remember { mutableStateOf(false) }
+    var viewerPhotoIndex by remember { mutableIntStateOf(-1) }
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 5.dp),
@@ -979,8 +1289,8 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
             if (tea.photos.isNotEmpty()) {
                 AsyncImage(
                     model = tea.photos.first(),
-                    contentDescription = "Фото чая",
-                    modifier = Modifier.fillMaxWidth().height(270.dp),
+                    contentDescription = "Фото чая — открыть галерею",
+                    modifier = Modifier.fillMaxWidth().height(270.dp).clickable { viewerPhotoIndex = 0 },
                     contentScale = ContentScale.Crop
                 )
                 if (tea.photos.size > 1) {
@@ -989,8 +1299,12 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        tea.photos.drop(1).forEach { photo ->
-                            AsyncImage(photo, null, Modifier.size(68.dp).clip(RoundedCornerShape(10.dp)), contentScale = ContentScale.Crop)
+                        tea.photos.drop(1).forEachIndexed { index, photo ->
+                            AsyncImage(
+                                photo, null,
+                                Modifier.size(68.dp).clip(RoundedCornerShape(10.dp)).clickable { viewerPhotoIndex = index + 1 },
+                                contentScale = ContentScale.Crop
+                            )
                         }
                     }
                 }
@@ -1002,6 +1316,17 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
                 Text(tea.name, fontSize = 30.sp, fontWeight = FontWeight.Medium, lineHeight = 36.sp, color = main)
                 Spacer(Modifier.height(20.dp))
                 ScoreDisplay(tea.score, light)
+                if (tea.repeatPurchase.isNotBlank()) {
+                    DetailSection("Повторная покупка", accent)
+                    Text(
+                        when (tea.repeatPurchase) {
+                            "yes" -> "Повторить покупку"
+                            "maybe" -> "Возможно, повторить"
+                            else -> "Не покупать повторно"
+                        },
+                        color = main, fontSize = 15.sp
+                    )
+                }
                 if (tea.note.isNotBlank()) {
                     DetailSection("Заметки", accent)
                     Text(tea.note, color = main, fontSize = 15.sp, lineHeight = 23.sp)
@@ -1014,6 +1339,25 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
                                 containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main
                             ))
                         }
+                    }
+                }
+                if (tea.country.isNotBlank() || tea.region.isNotBlank() || tea.factory.isNotBlank() ||
+                    tea.harvestYear.isNotBlank() || tea.isGaba || tea.isAromatized) {
+                    DetailSection("Происхождение и обработка", accent)
+                    listOf(
+                        "Страна" to tea.country,
+                        "Регион" to tea.region,
+                        "Фабрика" to tea.factory,
+                        "Год" to tea.harvestYear
+                    ).filter { it.second.isNotBlank() }.forEach { (label, value) ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(label, color = muted, fontSize = 13.sp, modifier = Modifier.width(78.dp))
+                            Text(value, color = main, fontSize = 13.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (tea.isGaba) AssistChip({}, label = { Text("ГАБА") }, colors = AssistChipDefaults.assistChipColors(containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main))
+                        if (tea.isAromatized) AssistChip({}, label = { Text("Ароматизация") }, colors = AssistChipDefaults.assistChipColors(containerColor = if (light) LightSurface2 else DarkSurface2, labelColor = main))
                     }
                 }
                 if (tea.shop.isNotBlank()) {
@@ -1037,12 +1381,53 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
                 DetailSection("Как заваривал", accent)
                 Text(tea.method + " · " + tea.vessel + " · " + tea.temp + " °C", color = main)
                 if (tea.brewNote.isNotBlank()) Text(tea.brewNote, color = muted, modifier = Modifier.padding(top = 5.dp))
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = { timerVisible = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Запустить таймер заваривания", color = accent)
+                }
                 DetailSection("Добавлено", accent)
                 Text(SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(tea.created)), color = muted, fontSize = 12.sp)
                 Spacer(Modifier.height(30.dp))
             }
         }
     }
+    if (viewerPhotoIndex >= 0 && viewerPhotoIndex < tea.photos.size) {
+        Dialog(
+            onDismissRequest = { viewerPhotoIndex = -1 },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                AsyncImage(
+                    model = tea.photos[viewerPhotoIndex],
+                    contentDescription = "Фото чая",
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 56.dp),
+                    contentScale = ContentScale.Fit
+                )
+                Row(
+                    Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("${viewerPhotoIndex + 1} / ${tea.photos.size}", color = Color.White, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { viewerPhotoIndex = -1 }) { Text("Закрыть", color = Color.White) }
+                }
+                if (tea.photos.size > 1) {
+                    Row(
+                        Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(18.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { viewerPhotoIndex = (viewerPhotoIndex - 1).coerceAtLeast(0) }, enabled = viewerPhotoIndex > 0) {
+                            Text("‹ Назад", color = Color.White)
+                        }
+                        TextButton(onClick = { viewerPhotoIndex = (viewerPhotoIndex + 1).coerceAtMost(tea.photos.lastIndex) }, enabled = viewerPhotoIndex < tea.photos.lastIndex) {
+                            Text("Далее ›", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (timerVisible) BrewTimerDialog(light = light, onDismiss = { timerVisible = false })
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
@@ -1055,6 +1440,70 @@ private fun TeaDetailScreen(tea: Tea, shop: TeaShop?, light: Boolean, onBack: ()
             containerColor = surface
         )
     }
+}
+
+@Composable
+private fun BrewTimerDialog(light: Boolean, onDismiss: () -> Unit) {
+    val main = if (light) LightText else DarkText
+    val muted = if (light) LightMuted else DarkMuted
+    val accent = if (light) LightGreen else DarkGreen
+    val view = LocalView.current
+    var duration by remember { mutableIntStateOf(30) }
+    var remaining by remember { mutableIntStateOf(30) }
+    var running by remember { mutableStateOf(false) }
+
+    LaunchedEffect(running) {
+        while (running && remaining > 0) {
+            delay(1000)
+            if (remaining > 1) {
+                remaining -= 1
+            } else {
+                remaining = 0
+                running = false
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { running = false; onDismiss() },
+        title = { Text("Таймер заваривания", color = main) },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    "%02d:%02d".format(remaining / 60, remaining % 60),
+                    color = main, fontSize = 42.sp, fontWeight = FontWeight.Light
+                )
+                Text(if (remaining == 0) "Время вышло" else if (running) "Идёт отсчёт" else "Выбери длительность", color = muted, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(15, 30, 45, 60, 90, 120).forEach { seconds ->
+                        FilterChip(
+                            selected = duration == seconds,
+                            onClick = { running = false; duration = seconds; remaining = seconds },
+                            label = { Text(if (seconds < 60) "${seconds}с" else "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}") }
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { running = false; remaining = (remaining - 5).coerceAtLeast(5); duration = remaining }) { Text("− 5 сек.", color = accent) }
+                    TextButton(onClick = { running = false; remaining = duration; } ) { Text("Сброс", color = muted) }
+                    TextButton(onClick = { running = false; remaining = (remaining + 5).coerceAtMost(600); duration = remaining }) { Text("+ 5 сек.", color = accent) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (running) running = false
+                else {
+                    if (remaining <= 0) remaining = duration
+                    running = true
+                }
+            }) { Text(if (running) "Пауза" else "Старт", color = accent) }
+        },
+        dismissButton = { TextButton(onClick = { running = false; onDismiss() }) { Text("Закрыть", color = muted) } },
+        containerColor = if (light) LightSurface else DarkSurface
+    )
 }
 
 @Composable
@@ -1101,13 +1550,15 @@ private fun DetailSection(title: String, accent: Color) {
 
 @Composable
 private fun SettingsScreen(
-    count: Int, shopsCount: Int, light: Boolean, onTheme: (Boolean) -> Unit,
+    count: Int, shopsCount: Int, photosCount: Int, lastBackupAt: Long,
+    light: Boolean, onTheme: (Boolean) -> Unit,
     onShops: () -> Unit, onExport: () -> Unit, onImport: () -> Unit
 ) {
     val main = if (light) LightText else DarkText
     val muted = if (light) LightMuted else DarkMuted
     val surface = if (light) LightSurface else DarkSurface
     val accent = if (light) LightGreen else DarkGreen
+    var confirmRestore by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp)) {
         Text("Настройки", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = main)
         Spacer(Modifier.height(8.dp))
@@ -1142,7 +1593,7 @@ private fun SettingsScreen(
                 }
             }
             Divider(color = if (light) LightSurface2 else DarkSurface2)
-            Row(Modifier.fillMaxWidth().clickable(onClick = onImport).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().clickable { confirmRestore = true }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.CloudDownload, null, tint = accent)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text("Восстановить из копии", color = main, fontSize = 14.sp)
@@ -1150,11 +1601,29 @@ private fun SettingsScreen(
                 }
             }
         }
+        Text(
+            if (lastBackupAt > 0L) "Последняя копия: " + SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault()).format(Date(lastBackupAt))
+            else "Резервная копия ещё не создавалась",
+            color = muted, fontSize = 11.sp, modifier = Modifier.padding(start = 3.dp, top = 8.dp)
+        )
+        Text("$photosCount фотографий в коллекции", color = muted, fontSize = 11.sp, modifier = Modifier.padding(start = 3.dp, top = 3.dp))
         SettingsCard("О ПРИЛОЖЕНИИ", surface, muted) {
             Text(".357", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("Личный каталог чая · версия 1.3.2", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Text("Личный каталог чая · версия 1.4.0", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             Text("Данные хранятся на устройстве. Резервную копию можно сохранить в файл и перенести на другое устройство.", color = muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 9.dp))
         }
+    }
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text("Восстановить резервную копию?", color = main) },
+            text = { Text("Текущая коллекция будет заменена данными из выбранного файла. Перед продолжением убедись, что сохранил актуальную копию.", color = muted) },
+            confirmButton = {
+                TextButton(onClick = { confirmRestore = false; onImport() }) { Text("Выбрать копию", color = accent) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Отмена", color = muted) } },
+            containerColor = surface
+        )
     }
 }
 

@@ -37,13 +37,10 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=LU Debug, OU=Android, O=LU, L=Moscow, ST=Moscow, C=RU"
           fi
-      - name: Restore exact uploaded launcher image
+      - name: Verify uploaded launcher image
         run: |
-          cat assets/launcher/icon.b64.* > /tmp/lu-icon.b64
-          base64 --decode /tmp/lu-icon.b64 > app/src/main/res/drawable-nodpi/ic_launcher_image.webp
-          echo "Checking launcher image integrity..."
           ACTUAL_SHA=$(sha256sum app/src/main/res/drawable-nodpi/ic_launcher_image.webp | cut -d' ' -f1)
-          test "$ACTUAL_SHA" = "12caf61b14bdb616432d99b8965e45ca0ee238a0250240395a512a7e90de0a46"
+          test "$ACTUAL_SHA" = "5be2d75e8d74829de6c9c7524634f9f74f6db12dbfb81dda435f613b568c8ffc"
           file app/src/main/res/drawable-nodpi/ic_launcher_image.webp
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -53,6 +50,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: 357-1.3.2-apk
+          name: 357-1.4.0-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
