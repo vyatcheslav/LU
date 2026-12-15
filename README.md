@@ -1,4 +1,4 @@
-# LU — Tea collection
+# .357 — Tea collection
 
 Android-приложение для личного каталога чая. Kotlin, Jetpack Compose, локальное хранение.
 

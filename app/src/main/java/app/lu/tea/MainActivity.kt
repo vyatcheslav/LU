@@ -488,7 +488,7 @@ private fun CatalogScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("LU", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = main)
+                Text(".357", fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = main)
                 Text("ТВОЯ КОЛЛЕКЦИЯ ЧАЯ", fontSize = 10.sp, letterSpacing = 2.sp, color = muted)
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -550,7 +550,7 @@ private fun CatalogScreen(
                     Spacer(Modifier.height(17.dp))
                     Text(if (teas.isEmpty()) "Здесь появится твой чай" else "Ничего не найдено", fontSize = 19.sp, color = main)
                     Spacer(Modifier.height(6.dp))
-                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию LU" else "Измени запрос или фильтр", color = muted, fontSize = 13.sp)
+                    Text(if (teas.isEmpty()) "Добавь первый чай в коллекцию .357" else "Измени запрос или фильтр", color = muted, fontSize = 13.sp)
                     Spacer(Modifier.height(17.dp))
                     Button(onAdd, colors = ButtonDefaults.buttonColors(containerColor = if (light) LightGreen else DarkGreen, contentColor = Color.White)) {
                         Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Добавить чай")
@@ -1111,7 +1111,7 @@ private fun SettingsScreen(
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).padding(22.dp)) {
         Text("Настройки", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = main)
         Spacer(Modifier.height(8.dp))
-        Text("LU · Tea collection", color = accent, fontSize = 16.sp)
+        Text(".357 · Tea collection", color = accent, fontSize = 16.sp)
         Text(count.toString() + " записей · " + shopsCount + " магазинов", color = muted, modifier = Modifier.padding(top = 5.dp))
         Spacer(Modifier.height(22.dp))
         SettingsCard("ВНЕШНИЙ ВИД", surface, muted) {
@@ -1151,8 +1151,8 @@ private fun SettingsScreen(
             }
         }
         SettingsCard("О ПРИЛОЖЕНИИ", surface, muted) {
-            Text("LU", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text("Личный каталог чая · версия 1.2.0", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            Text(".357", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("Личный каталог чая · версия 1.3.0", color = muted, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             Text("Данные хранятся на устройстве. Резервную копию можно сохранить в файл и перенести на другое устройство.", color = muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 9.dp))
         }
     }
