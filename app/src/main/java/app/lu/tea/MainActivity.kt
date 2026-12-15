@@ -518,7 +518,7 @@ private fun StatsOverview(teas: List<Tea>, light: Boolean) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Статистика коллекции", color = main, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("$total чаёв в каталоге", color = muted, fontSize = 11.sp)
+                Text("Записей в коллекции", color = muted, fontSize = 11.sp)
             }
             Text(if (expanded) "Свернуть" else "Показать", color = accent, fontSize = 12.sp)
             Icon(
@@ -551,14 +551,14 @@ private fun StatsOverview(teas: List<Tea>, light: Boolean) {
                         }
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(total.toString(), color = main, fontSize = 27.sp, fontWeight = FontWeight.Medium)
-                            Text("ЧАЁВ", color = muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                            Text("В КАТАЛОГЕ", color = muted, fontSize = 8.sp, letterSpacing = 0.7.sp)
                         }
                     }
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Ты попробовал", color = muted, fontSize = 11.sp)
-                        Text("$total чаёв", color = main, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                        Text(entries.size.toString() + " категорий", color = muted, fontSize = 12.sp)
+                        Text("Всего в коллекции", color = muted, fontSize = 11.sp)
+                        Text(total.toString(), color = main, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Категорий: " + entries.size, color = muted, fontSize = 12.sp)
                         bestTea?.let { Text("Лучшая оценка: " + it.name + " · " + it.score, color = accent, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                     }
                 }
@@ -583,9 +583,9 @@ private fun StatsOverview(teas: List<Tea>, light: Boolean) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     StatTile("Средняя оценка", "%.1f".format(Locale.getDefault(), average), surface2, main, muted)
-                    StatTile("Стоимость в каталоге", "₽" + "%.0f".format(Locale.getDefault(), totalPrice), surface2, main, muted)
+                    StatTile("Потрачено на чай", "₽" + "%.0f".format(Locale.getDefault(), totalPrice), surface2, main, muted)
                     StatTile("Частый дескриптор", favoriteDescriptor?.key ?: "—", surface2, main, muted)
-                    StatTile("Чаёв с фото", teas.count { it.photos.isNotEmpty() }.toString(), surface2, main, muted)
+                    StatTile("Записи с фото", teas.count { it.photos.isNotEmpty() }.toString(), surface2, main, muted)
                 }
             }
         }
@@ -664,7 +664,11 @@ private fun CatalogScreen(
         "date_asc" -> "Дата: сначала старые"
         else -> "Сортировка"
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 16.dp)
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -674,7 +678,7 @@ private fun CatalogScreen(
                 Text("ТВОЯ КОЛЛЕКЦИЯ ЧАЯ", fontSize = 10.sp, letterSpacing = 2.sp, color = muted)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(teas.size.toString() + " чаёв", color = muted, fontSize = 12.sp)
+                Text("В каталоге: " + teas.size, color = muted, fontSize = 12.sp)
                 Box {
                     TextButton(onClick = { sortMenuExpanded = true }, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)) {
                         Text(if (isSorted) "Сортировка: " + sortLabel.substringBefore(":") else "Сортировка", fontSize = 12.sp)
@@ -704,8 +708,8 @@ private fun CatalogScreen(
         StatsOverview(teas, light)
 
         OutlinedTextField(
-            value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-            placeholder = { Text("Поиск по названию, магазину, заметкам, ГАБА…", color = muted) },
+            value = query, onValueChange = onQuery, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(56.dp),
+            placeholder = { Text("Поиск...", color = muted, maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.Search, null, tint = muted) }, singleLine = true,
             shape = RoundedCornerShape(15.dp), colors = textFieldColors(light)
         )
@@ -784,7 +788,7 @@ private fun CatalogScreen(
             }
         }
         if (shown.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(25.dp)) {
                     Box(Modifier.size(72.dp).clip(CircleShape).background(surface2), contentAlignment = Alignment.Center) {
                         Icon(Icons.Default.BookmarkBorder, null, tint = accent, modifier = Modifier.size(32.dp))
@@ -800,21 +804,25 @@ private fun CatalogScreen(
                 }
             }
         } else {
-            LazyColumn(
-                Modifier.weight(1f), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 16.dp),
+            Column(
+                Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isSorted) {
-                    items(shown, key = { it.id }) { tea ->
-                        TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
+                    shown.forEach { tea ->
+                        key(tea.id) {
+                            TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
+                        }
                     }
                 } else {
                     shown.groupBy { it.type.ifBlank { "Без категории" } }.forEach { (type, group) ->
-                        item(key = "header-" + type) {
+                        key(type) {
                             Text(type.uppercase(), color = muted, fontSize = 10.sp, letterSpacing = 1.6.sp, modifier = Modifier.padding(top = 12.dp))
-                        }
-                        items(group, key = { it.id }) { tea ->
-                            TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
+                            group.forEach { tea ->
+                                key(tea.id) {
+                                    TeaRow(tea, shops.firstOrNull { it.name == tea.shop }, light) { onOpen(tea) }
+                                }
+                            }
                         }
                     }
                 }
